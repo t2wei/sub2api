@@ -56,10 +56,26 @@ func (s *GatewayService) shouldEmulateWebSearch(ctx context.Context, account *Ac
 }
 
 // shouldEmulateWebSearchFor is shared by the Anthropic gateway and the OpenAI
-// gateway's /v1/messages path.
+// gateway's /v1/messages path: a request whose only tool is web search is
+// answered by the search API without calling the upstream.
 func shouldEmulateWebSearchFor(
 	ctx context.Context, settingService *SettingService, channelService *ChannelService,
 	account *Account, groupID *int64, body []byte,
+) bool {
+	if !isOnlyWebSearchToolInBody(body) {
+		return false
+	}
+	return webSearchEmulationEnabledFor(ctx, settingService, channelService, account, groupID)
+}
+
+// webSearchEmulationEnabledFor reports whether web search emulation is on for
+// this account: a search manager exists, the global switch is on, and the
+// account mode (or, for "default", the group's channel) enables it. The request
+// shape is the caller's check: a search-only Messages request, or a Responses
+// request declaring the hosted web_search tool.
+func webSearchEmulationEnabledFor(
+	ctx context.Context, settingService *SettingService, channelService *ChannelService,
+	account *Account, groupID *int64,
 ) bool {
 	if getWebSearchManager() == nil || account == nil || settingService == nil {
 		return false
@@ -67,9 +83,6 @@ func shouldEmulateWebSearchFor(
 	// OpenAI OAuth/setup-token accounts retain native search regardless of
 	// channel configuration. Only API key accounts opt into emulation.
 	if account.Platform == PlatformOpenAI && account.Type != AccountTypeAPIKey {
-		return false
-	}
-	if !isOnlyWebSearchToolInBody(body) {
 		return false
 	}
 	if !settingService.IsWebSearchEmulationEnabled(ctx) {
@@ -118,8 +131,23 @@ func isWebSearchToolJSON(tool gjson.Result) bool {
 	return false
 }
 
+// claudeCodeWebSearchQueryPrefix is how Claude Code's WebSearch tool phrases
+// its side query ("Perform a web search for the query: <q>"). The model would
+// read past it; a search API would search for it, so it is dropped.
+const claudeCodeWebSearchQueryPrefix = "Perform a web search for the query:"
+
 // extractSearchQueryFromBody extracts the last user message text as the search query.
 func extractSearchQueryFromBody(body []byte) string {
+	query := extractLastUserText(body)
+	if rest, ok := strings.CutPrefix(strings.TrimSpace(query), claudeCodeWebSearchQueryPrefix); ok {
+		if rest = strings.TrimSpace(rest); rest != "" {
+			return rest
+		}
+	}
+	return query
+}
+
+func extractLastUserText(body []byte) string {
 	messages := gjson.GetBytes(body, "messages")
 	if !messages.IsArray() {
 		return ""

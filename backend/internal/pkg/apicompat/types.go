@@ -60,6 +60,9 @@ type AnthropicContentBlock struct {
 
 	// type=text
 	Text string `json:"text,omitempty"`
+	// Citations stays raw so a client-sent citation of any location type
+	// decodes; the gateway writes []AnthropicWebSearchCitation here.
+	Citations json.RawMessage `json:"citations,omitempty"`
 
 	// type=thinking
 	Thinking string `json:"thinking,omitempty"`
@@ -111,6 +114,16 @@ func (b AnthropicContentBlock) MarshalJSON() ([]byte, error) {
 	}
 }
 
+// AnthropicWebSearchCitation is a text block's citation of a web search
+// result (type web_search_result_location).
+type AnthropicWebSearchCitation struct {
+	Type           string `json:"type"` // "web_search_result_location"
+	URL            string `json:"url"`
+	Title          string `json:"title"`
+	EncryptedIndex string `json:"encrypted_index"`
+	CitedText      string `json:"cited_text"`
+}
+
 // AnthropicImageSource describes the source data for an image content block.
 type AnthropicImageSource struct {
 	Type      string `json:"type"` // "base64" or "url"
@@ -121,13 +134,24 @@ type AnthropicImageSource struct {
 
 // AnthropicTool describes a tool available to the model.
 type AnthropicTool struct {
-	Type         string                 `json:"type,omitempty"` // e.g. "web_search_20250305" for server tools
-	Name         string                 `json:"name"`
-	Description  string                 `json:"description,omitempty"`
-	InputSchema  json.RawMessage        `json:"input_schema,omitempty"` // JSON Schema object
-	CacheControl *AnthropicCacheControl `json:"cache_control,omitempty"`
+	Type              string                     `json:"type,omitempty"` // e.g. "web_search_20250305" for server tools
+	Name              string                     `json:"name"`
+	Description       string                     `json:"description,omitempty"`
+	InputSchema       json.RawMessage            `json:"input_schema,omitempty"` // JSON Schema object
+	CacheControl      *AnthropicCacheControl     `json:"cache_control,omitempty"`
+	AllowedDomains    []string                   `json:"allowed_domains,omitempty"`
+	BlockedDomains    []string                   `json:"blocked_domains,omitempty"`
+	Filters           *AnthropicWebSearchFilters `json:"filters,omitempty"`
+	UserLocation      json.RawMessage            `json:"user_location,omitempty"`
+	SearchContextSize string                     `json:"search_context_size,omitempty"`
+	ExternalWebAccess *bool                      `json:"external_web_access,omitempty"`
 	// DeferLoading marks a tool Claude Code reveals through ToolSearch.
 	DeferLoading bool `json:"defer_loading,omitempty"`
+}
+
+type AnthropicWebSearchFilters struct {
+	AllowedDomains []string `json:"allowed_domains,omitempty"`
+	BlockedDomains []string `json:"blocked_domains,omitempty"`
 }
 
 // AnthropicCacheControl 对应 Anthropic API 的 cache_control 字段。
@@ -313,7 +337,7 @@ type AnthropicStreamEvent struct {
 
 // AnthropicDelta carries incremental content in streaming events.
 type AnthropicDelta struct {
-	Type string `json:"type,omitempty"` // "text_delta" | "input_json_delta" | "thinking_delta" | "signature_delta"
+	Type string `json:"type,omitempty"` // "text_delta" | "input_json_delta" | "thinking_delta" | "signature_delta" | "citations_delta"
 
 	// text_delta
 	Text string `json:"text,omitempty"`
@@ -326,6 +350,9 @@ type AnthropicDelta struct {
 
 	// signature_delta
 	Signature string `json:"signature,omitempty"`
+
+	// citations_delta (raw for the same reason as AnthropicContentBlock.Citations)
+	Citation json.RawMessage `json:"citation,omitempty"`
 
 	// message_delta fields
 	StopReason   string  `json:"stop_reason,omitempty"`
@@ -440,18 +467,37 @@ type ResponsesContentPart struct {
 	ImageURL              string          `json:"image_url,omitempty"` // data URI for input_image
 
 	// input_file fields.
-	Filename string `json:"filename,omitempty"`
-	FileData string `json:"file_data,omitempty"` // data URI
-	FileID   string `json:"file_id,omitempty"`
+	Filename    string                `json:"filename,omitempty"`
+	FileData    string                `json:"file_data,omitempty"` // data URI
+	FileID      string                `json:"file_id,omitempty"`
+	Annotations []ResponsesAnnotation `json:"annotations,omitempty"`
+}
+
+type ResponsesAnnotation struct {
+	Type        string `json:"type,omitempty"`
+	URL         string `json:"url,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Text        string `json:"text,omitempty"`
+	Snippet     string `json:"snippet,omitempty"`
+	PageContent string `json:"page_content,omitempty"`
+	PageAge     string `json:"page_age,omitempty"`
+	// url_citation span of the output_text part, in characters. Raw so that a
+	// value of an unexpected shape cannot fail the event that carries it.
+	StartIndex json.RawMessage `json:"start_index,omitempty"`
+	EndIndex   json.RawMessage `json:"end_index,omitempty"`
 }
 
 // ResponsesTool describes a tool in the Responses API.
 type ResponsesTool struct {
-	Type        string          `json:"type"` // "function" | "custom" | "web_search" | "x_search" | "local_shell" etc.
-	Name        string          `json:"name,omitempty"`
-	Description string          `json:"description,omitempty"`
-	Parameters  json.RawMessage `json:"parameters,omitempty"`
-	Strict      *bool           `json:"strict,omitempty"`
+	Type              string                          `json:"type"` // "function" | "custom" | "web_search" | "x_search" | "local_shell" etc.
+	Name              string                          `json:"name,omitempty"`
+	Description       string                          `json:"description,omitempty"`
+	Parameters        json.RawMessage                 `json:"parameters,omitempty"`
+	Strict            *bool                           `json:"strict,omitempty"`
+	Filters           map[string][]string             `json:"filters,omitempty"`
+	UserLocation      *ResponsesWebSearchUserLocation `json:"user_location,omitempty"`
+	SearchContextSize string                          `json:"search_context_size,omitempty"`
+	ExternalWebAccess *bool                           `json:"external_web_access,omitempty"`
 	// type=tool_search: "client" means the caller executes the search.
 	Execution string `json:"execution,omitempty"`
 
@@ -482,6 +528,14 @@ func (t *ResponsesTool) UnmarshalJSON(data []byte) error {
 	}
 	*t = ResponsesTool(a)
 	return nil
+}
+
+type ResponsesWebSearchUserLocation struct {
+	Type     string `json:"type"`
+	Country  string `json:"country,omitempty"`
+	City     string `json:"city,omitempty"`
+	Region   string `json:"region,omitempty"`
+	Timezone string `json:"timezone,omitempty"`
 }
 
 // ResponsesResponse is the non-streaming response from POST /v1/responses.
@@ -555,7 +609,16 @@ type ResponsesOutput struct {
 	Input string `json:"input,omitempty"`
 
 	// type=web_search_call
-	Action *WebSearchAction `json:"action,omitempty"`
+	Action        *WebSearchAction `json:"action,omitempty"`
+	Results       json.RawMessage  `json:"results,omitempty"`
+	SearchResults json.RawMessage  `json:"search_results,omitempty"`
+	Output        json.RawMessage  `json:"output,omitempty"`
+	Annotations   json.RawMessage  `json:"annotations,omitempty"`
+	Citations     json.RawMessage  `json:"citations,omitempty"`
+	References    json.RawMessage  `json:"references,omitempty"`
+	Sources       json.RawMessage  `json:"sources,omitempty"`
+	SearchQuery   string           `json:"search_query,omitempty"`
+	Query         string           `json:"query,omitempty"`
 }
 
 // MarshalJSON keeps message and tool_search_call items consistent with their
@@ -774,6 +837,10 @@ type ResponsesStreamEvent struct {
 	// response.content_part.added / done and
 	// response.reasoning_summary_part.added / done
 	Part *ResponsesContentPart `json:"part,omitempty"`
+
+	// response.output_text.annotation.added (raw: a malformed annotation must
+	// not fail the event)
+	Annotation json.RawMessage `json:"annotation,omitempty"`
 
 	// error event fields
 	Code  string `json:"code,omitempty"`
