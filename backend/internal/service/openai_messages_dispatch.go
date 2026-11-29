@@ -6,10 +6,13 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
 )
 
+// [OXSCI] P198 T9: the family defaults follow the GPT-6 price tiers (P198 T6
+// #119): Opus → GPT-6.2 Astra, Sonnet → GPT-6.2 Sol, Haiku → GPT-6 Luna.
+// Upstream sub2api maps to gpt-5.4 / gpt-5.3-codex / gpt-5.4-mini.
 const (
-	defaultOpenAIMessagesDispatchOpusMappedModel   = "gpt-5.4"
-	defaultOpenAIMessagesDispatchSonnetMappedModel = "gpt-5.3-codex"
-	defaultOpenAIMessagesDispatchHaikuMappedModel  = "gpt-5.4-mini"
+	defaultOpenAIMessagesDispatchOpusMappedModel   = "gpt-6.2-astra"
+	defaultOpenAIMessagesDispatchSonnetMappedModel = "gpt-6.2-sol"
+	defaultOpenAIMessagesDispatchHaikuMappedModel  = "gpt-6-luna"
 )
 
 func normalizeOpenAIMessagesDispatchMappedModel(model string) string {
@@ -80,7 +83,7 @@ func (g *Group) ResolveMessagesDispatchModel(requestedModel string) string {
 	}
 
 	// 国产供应商 / OpenCode 分组:调度级模型映射不适用(其配置被 sanitize 置空,
-	// 且下方的 gpt-5.x 默认值是 openai 专属,发给这些上游必错)。模型改写完全
+	// 且下方的 gpt-6.x 默认值是 openai 专属,发给这些上游必错)。模型改写完全
 	// 交给账号级 model_mapping;Anthropic 协议上游本身接受 claude-* 模型名。
 	if IsMultiProtocolAPIKeyProvider(g.Platform) {
 		return ""
