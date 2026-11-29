@@ -1026,8 +1026,8 @@ func (s *OpenAIGatewayService) readOpenAICompatBufferedTerminal(
 // handleAnthropicStreamingResponse reads Responses SSE events from upstream,
 // converts each to Anthropic SSE events, and writes them to the client.
 // When StreamKeepaliveInterval is configured, it uses a goroutine + channel
-// pattern to send Anthropic ping events during periods of upstream silence,
-// preventing proxy/client timeout disconnections.
+// pattern to send an Anthropic ping whenever the client has received no byte
+// for that interval, preventing proxy/client idle-timeout disconnections.
 func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	resp *http.Response,
 	c *gin.Context,
@@ -1049,6 +1049,11 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	firstChunk := true
 	clientDisconnected := false
 	clientOutputStarted := false
+	// lastClientWriteAt is when bytes last reached the client. Keepalive pings
+	// are timed from it, not from upstream reads: during reasoning the upstream
+	// keeps sending events the translation drops, so reads alone would starve
+	// the client while a proxy in front of it counts down its idle timeout.
+	lastClientWriteAt := time.Now()
 	var streamFailoverErr error
 	var streamNonFailoverErr error
 	terminalEventType := ""
@@ -1118,6 +1123,7 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			return err
 		}
 		clientOutputStarted = true
+		lastClientWriteAt = time.Now()
 		return nil
 	}
 	// A failure that does not fail over still shows the client the prelude it
@@ -1394,16 +1400,14 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 	}()
 	defer close(done)
 
-	var keepaliveTicker *time.Ticker
-	if keepaliveInterval > 0 {
-		keepaliveTicker = time.NewTicker(keepaliveInterval)
-		defer keepaliveTicker.Stop()
-	}
+	// The keepalive timer fires keepaliveInterval after the last client write.
+	var keepaliveTimer *time.Timer
 	var keepaliveCh <-chan time.Time
-	if keepaliveTicker != nil {
-		keepaliveCh = keepaliveTicker.C
+	if keepaliveInterval > 0 {
+		keepaliveTimer = time.NewTimer(keepaliveInterval)
+		defer keepaliveTimer.Stop()
+		keepaliveCh = keepaliveTimer.C
 	}
-	lastDataAt := time.Now()
 	var parser openAICompatSSEFrameParser
 
 	for {
@@ -1429,7 +1433,6 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				releaseHeld()
 				return resultWithUsage(), fmt.Errorf("stream usage incomplete: %w", ev.err)
 			}
-			lastDataAt = time.Now()
 			line := ev.line
 			if isOpenAICompatDoneSentinelLine(line) {
 				return missingTerminalErr()
@@ -1462,10 +1465,13 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			if clientDisconnected {
 				continue
 			}
-			// While the prelude is held nothing else reaches the client, so every
-			// tick pings. Account headers stay private and the bytes count as
-			// keepalive: the attempt that finally answers may be another one.
-			if clientOutputStarted && time.Since(lastDataAt) < keepaliveInterval {
+			// Translated events reached the client since the timer was armed:
+			// wait out the rest of the interval from that write. While the
+			// prelude is held nothing else reaches the client, so pings keep the
+			// interval; account headers stay private and the bytes count as
+			// keepalive, because the attempt that finally answers may be another.
+			if idle := time.Since(lastClientWriteAt); idle < keepaliveInterval {
+				keepaliveTimer.Reset(keepaliveInterval - idle)
 				continue
 			}
 			if clientOutputStarted {
@@ -1486,6 +1492,8 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				recordOpenAIStreamKeepaliveBytes(c, n)
 			}
 			c.Writer.Flush()
+			lastClientWriteAt = time.Now()
+			keepaliveTimer.Reset(keepaliveInterval)
 		}
 	}
 }

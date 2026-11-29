@@ -60,6 +60,9 @@ type AnthropicContentBlock struct {
 
 	// type=text
 	Text string `json:"text,omitempty"`
+	// Citations stays raw so a client-sent citation of any location type
+	// decodes; the gateway writes []AnthropicWebSearchCitation here.
+	Citations json.RawMessage `json:"citations,omitempty"`
 
 	// type=thinking
 	Thinking string `json:"thinking,omitempty"`
@@ -109,6 +112,16 @@ func (b AnthropicContentBlock) MarshalJSON() ([]byte, error) {
 	default:
 		return json.Marshal(base)
 	}
+}
+
+// AnthropicWebSearchCitation is a text block's citation of a web search
+// result (type web_search_result_location).
+type AnthropicWebSearchCitation struct {
+	Type           string `json:"type"` // "web_search_result_location"
+	URL            string `json:"url"`
+	Title          string `json:"title"`
+	EncryptedIndex string `json:"encrypted_index"`
+	CitedText      string `json:"cited_text"`
 }
 
 // AnthropicImageSource describes the source data for an image content block.
@@ -324,7 +337,7 @@ type AnthropicStreamEvent struct {
 
 // AnthropicDelta carries incremental content in streaming events.
 type AnthropicDelta struct {
-	Type string `json:"type,omitempty"` // "text_delta" | "input_json_delta" | "thinking_delta" | "signature_delta"
+	Type string `json:"type,omitempty"` // "text_delta" | "input_json_delta" | "thinking_delta" | "signature_delta" | "citations_delta"
 
 	// text_delta
 	Text string `json:"text,omitempty"`
@@ -337,6 +350,9 @@ type AnthropicDelta struct {
 
 	// signature_delta
 	Signature string `json:"signature,omitempty"`
+
+	// citations_delta (raw for the same reason as AnthropicContentBlock.Citations)
+	Citation json.RawMessage `json:"citation,omitempty"`
 
 	// message_delta fields
 	StopReason   string  `json:"stop_reason,omitempty"`
@@ -465,6 +481,10 @@ type ResponsesAnnotation struct {
 	Snippet     string `json:"snippet,omitempty"`
 	PageContent string `json:"page_content,omitempty"`
 	PageAge     string `json:"page_age,omitempty"`
+	// url_citation span of the output_text part, in characters. Raw so that a
+	// value of an unexpected shape cannot fail the event that carries it.
+	StartIndex json.RawMessage `json:"start_index,omitempty"`
+	EndIndex   json.RawMessage `json:"end_index,omitempty"`
 }
 
 // ResponsesTool describes a tool in the Responses API.
@@ -817,6 +837,10 @@ type ResponsesStreamEvent struct {
 	// response.content_part.added / done and
 	// response.reasoning_summary_part.added / done
 	Part *ResponsesContentPart `json:"part,omitempty"`
+
+	// response.output_text.annotation.added (raw: a malformed annotation must
+	// not fail the event)
+	Annotation json.RawMessage `json:"annotation,omitempty"`
 
 	// error event fields
 	Code  string `json:"code,omitempty"`
