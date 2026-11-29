@@ -125,6 +125,7 @@ type oceUpstream struct {
 	replies []oceReply
 	calls   int
 	models  []string // the model of each upstream request
+	efforts []string // the reasoning.effort of each upstream request
 }
 
 func (u *oceUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
@@ -137,6 +138,7 @@ func (u *oceUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Res
 	defer u.mu.Unlock()
 	u.calls++
 	u.models = append(u.models, gjson.GetBytes(sent, "model").String())
+	u.efforts = append(u.efforts, gjson.GetBytes(sent, "reasoning.effort").String())
 	if len(u.replies) == 0 {
 		return nil, errors.New("contract upstream: no reply scripted")
 	}
