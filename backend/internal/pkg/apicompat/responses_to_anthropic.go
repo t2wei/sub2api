@@ -95,6 +95,10 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 	out.Content = blocks
 
 	out.StopReason = AnthropicStopReasonPtr(responsesStatusToAnthropicStopReason(resp.Status, resp.IncompleteDetails, blocks))
+	if refused, explanation := responsesRefusalOf(resp); refused { // [OXSCI] P198 T4
+		out.StopReason = AnthropicStopReasonPtr(AnthropicStopReasonRefusal)
+		out.StopDetails = AnthropicRefusalStopDetails("", explanation)
+	}
 
 	if resp.Usage != nil {
 		out.Usage = anthropicUsageFromResponsesUsage(resp.Usage)
@@ -451,6 +455,11 @@ type ResponsesEventToAnthropicState struct {
 	// textDelivered records whether any assistant text reached the client.
 	textDelivered bool
 
+	// [OXSCI] P198 T4: a refusal content part was seen, and its text (kept
+	// for stop_details, never sent as content).
+	refusalSeen bool
+	refusalText strings.Builder
+
 	InputTokens              int
 	OutputTokens             int
 	CacheReadInputTokens     int
@@ -499,6 +508,9 @@ func ResponsesEventToAnthropicEvents(
 		// 原始推理文本增量，与 reasoning summary 一样映射为 thinking。
 		"response.reasoning_text.delta":
 		return resToAnthHandleReasoningDelta(evt, state)
+	case "response.refusal.delta", "response.refusal.done",
+		"response.content_part.added", "response.content_part.done":
+		return resToAnthHandleRefusal(evt, state) // [OXSCI] P198 T4
 	case "response.reasoning_summary_text.done":
 		// Keep the thinking block open until response.output_item.done.
 		// Grok/Codex attach encrypted_content on the finished reasoning item;
@@ -527,12 +539,17 @@ func FinalizeResponsesAnthropicStream(state *ResponsesEventToAnthropicState) []A
 	if state.HasToolCall {
 		stopReason = "tool_use"
 	}
+	var stopDetails *AnthropicStopDetails
+	if state.refusalSeen { // [OXSCI] P198 T4
+		stopReason, stopDetails = AnthropicStopReasonRefusal, AnthropicRefusalStopDetails("", state.refusalExplanation())
+	}
 
 	events = append(events,
 		AnthropicStreamEvent{
 			Type: "message_delta",
 			Delta: &AnthropicDelta{
-				StopReason: stopReason,
+				StopReason:  stopReason,
+				StopDetails: stopDetails,
 			},
 			Usage: &AnthropicUsage{
 				InputTokens:                     state.InputTokens,
@@ -888,6 +905,8 @@ func resToAnthHandleOutputItemDone(evt *ResponsesStreamEvent, state *ResponsesEv
 		return resToAnthHandleToolSearchDone(evt, state)
 	}
 
+	state.noteRefusalItem(evt.Item) // [OXSCI] P198 T4
+
 	// Capture encrypted_content on reasoning item done (often only present here).
 	if evt.Item.Type == "reasoning" {
 		if sig := strings.TrimSpace(evt.Item.EncryptedContent); sig != "" {
@@ -1019,12 +1038,20 @@ func resToAnthHandleCompleted(evt *ResponsesStreamEvent, state *ResponsesEventTo
 			}
 		}
 	}
+	var stopDetails *AnthropicStopDetails
+	if refused, explanation := responsesRefusalOf(evt.Response); refused || state.refusalSeen { // [OXSCI] P198 T4
+		if explanation == "" {
+			explanation = state.refusalExplanation()
+		}
+		stopReason, stopDetails = AnthropicStopReasonRefusal, AnthropicRefusalStopDetails("", explanation)
+	}
 
 	events = append(events,
 		AnthropicStreamEvent{
 			Type: "message_delta",
 			Delta: &AnthropicDelta{
-				StopReason: stopReason,
+				StopReason:  stopReason,
+				StopDetails: stopDetails,
 			},
 			Usage: &AnthropicUsage{
 				InputTokens:                     state.InputTokens,
