@@ -43,8 +43,9 @@ func ResponsesToAnthropic(resp *ResponsesResponse, model string) *AnthropicRespo
 			for _, part := range item.Content {
 				if part.Type == "output_text" && part.Text != "" {
 					blocks = append(blocks, AnthropicContentBlock{
-						Type: "text",
-						Text: part.Text,
+						Type:      "text",
+						Text:      part.Text,
+						Citations: anthropicCitationsFromAnnotations(part.Text, part.Annotations),
 					})
 				}
 			}
@@ -138,18 +139,20 @@ func webSearchQueryFromResponsesItem(item ResponsesOutput) string {
 }
 
 // webSearchResultContentForResponsesItem builds the web_search_tool_result
-// content of one completed web_search_call. The call's own action.sources (or
-// the page an open_page read) come first, as upstream reads them; the fork's
-// lenient reading of other result fields and of the answer's annotations stays
-// as the fallback.
+// content of one completed web_search_call: the pages the call names (its
+// action.sources or the page an open_page / find read), else the fork's lenient
+// reading of other result fields and, when the whole response is known, of the
+// answer's annotations. Every entry is titled from a citation of the same page
+// in resp, else by its URL (a streamed call has no resp yet).
 func webSearchResultContentForResponsesItem(item ResponsesOutput, resp *ResponsesResponse) json.RawMessage {
-	if sources := webSearchCallResults(&item); string(sources) != "[]" {
-		return sources
+	results := webSearchResultBlocksFromCall(&item)
+	if len(results) == 0 {
+		results = extractWebSearchResultBlocksFromResponsesItem(item)
 	}
-	results := extractWebSearchResultBlocksFromResponsesItem(item)
 	if len(results) == 0 && resp != nil {
 		results = extractWebSearchResultBlocksFromResponseAnnotations(resp)
 	}
+	fillWebSearchResultTitles(results, webSearchCitationTitles(resp))
 	if len(results) == 0 {
 		emptyResults, _ := json.Marshal([]struct{}{})
 		return emptyResults
@@ -482,6 +485,8 @@ func ResponsesEventToAnthropicEvents(
 		return resToAnthHandleTextDelta(evt, state)
 	case "response.output_text.done":
 		return resToAnthHandleTextDone(evt, state)
+	case "response.output_text.annotation.added":
+		return resToAnthHandleAnnotationAdded(evt, state)
 	case "response.function_call_arguments.delta",
 		// custom/freeform 工具的输入增量与 function_call 参数增量同形。
 		"response.custom_tool_call_input.delta":
