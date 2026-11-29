@@ -1,0 +1,166 @@
+//go:build unit
+
+package handler
+
+// [OXSCI] P198 T4: GET /v1/sub2api/availability on an OpenAI-gateway group
+// answers like an Anthropic group (oma-core's llm_pool_gate reads the same
+// {available, code, retry_after_s}).
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
+	middleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
+	"github.com/Wei-Shaw/sub2api/internal/service"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
+)
+
+const xsciOAIAvailGroupID = int64(9450)
+
+// xsciOAIAvailRepo serves the OpenAI scheduler's account list (active and
+// switched on; selection itself reads the transient state) and the
+// persistent candidate list of the recovery estimate.
+type xsciOAIAvailRepo struct {
+	service.AccountRepository
+	accounts []*service.Account
+}
+
+func (r *xsciOAIAvailRepo) listed(platform string) []service.Account {
+	var out []service.Account
+	for _, a := range r.accounts {
+		if a.Platform == platform && a.Status == service.StatusActive && a.Schedulable {
+			out = append(out, *a)
+		}
+	}
+	return out
+}
+
+func (r *xsciOAIAvailRepo) ListSchedulableByPlatform(_ context.Context, platform string) ([]service.Account, error) {
+	return r.listed(platform), nil
+}
+
+func (r *xsciOAIAvailRepo) ListSchedulableByGroupIDAndPlatform(_ context.Context, _ int64, platform string) ([]service.Account, error) {
+	return r.listed(platform), nil
+}
+
+func (r *xsciOAIAvailRepo) ListModelAvailabilityCandidates(_ context.Context, _ *int64, platforms []string, _ bool) ([]service.Account, error) {
+	var out []service.Account
+	for _, p := range platforms {
+		out = append(out, r.listed(p)...)
+	}
+	return out, nil
+}
+
+func (r *xsciOAIAvailRepo) GetByID(_ context.Context, id int64) (*service.Account, error) {
+	for _, a := range r.accounts {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return nil, service.ErrAccountNotFound
+}
+
+func xsciOAISeat(id int64) *service.Account {
+	return &service.Account{
+		ID: id, Name: "chatgpt-seat", Platform: service.PlatformOpenAI, Type: service.AccountTypeOAuth,
+		Status: service.StatusActive, Schedulable: true, Concurrency: 5,
+		Credentials:   map[string]any{"access_token": "t", "chatgpt_account_id": "acc"},
+		AccountGroups: []service.AccountGroup{{AccountID: id, GroupID: xsciOAIAvailGroupID}},
+	}
+}
+
+func xsciOAIAvailability(t *testing.T, dispatch bool, model string, accounts ...*service.Account) map[string]any {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	svc := service.NewOpenAIGatewayService(&xsciOAIAvailRepo{accounts: accounts}, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
+		nil, nil, nil, nil, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil)
+	h := &GatewayHandler{openAIGatewayService: svc, cfg: cfg}
+	groupID := xsciOAIAvailGroupID
+	group := &service.Group{ID: groupID, Hydrated: true, Platform: service.PlatformOpenAI, Status: service.StatusActive, AllowMessagesDispatch: dispatch}
+	apiKey := &service.APIKey{ID: 9451, UserID: 9452, GroupID: &groupID, Group: group, Status: service.StatusActive, User: &service.User{ID: 9452, Concurrency: 10}}
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	path := "/v1/sub2api/availability"
+	if model != "" {
+		path += "?model=" + model
+	}
+	c.Request = httptest.NewRequest(http.MethodGet, path, nil).WithContext(context.WithValue(context.Background(), ctxkey.Group, group))
+	c.Set(string(middleware.ContextKeyAPIKey), apiKey)
+	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: apiKey.UserID, Concurrency: 10})
+
+	h.KeyAvailability(c)
+
+	if !dispatch {
+		require.Equal(t, http.StatusNotFound, recorder.Code, recorder.Body.String())
+		return nil
+	}
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	require.Equal(t, "no-store", recorder.Header().Get("Cache-Control"))
+	return decodeAvailability(t, recorder)
+}
+
+func TestXSciOpenAIAvailability_AvailableSeat(t *testing.T) {
+	require.Equal(t, map[string]any{"available": true}, xsciOAIAvailability(t, true, "gpt-6.1", xsciOAISeat(9460)))
+}
+
+func TestXSciOpenAIAvailability_RateLimitedSeatsCarryEarliestRecovery(t *testing.T) {
+	now := time.Now()
+	limited := xsciOAISeat(9460)
+	limited.RateLimitResetAt = availabilityTimePtr(now.Add(30 * time.Minute))
+	overloaded := xsciOAISeat(9461)
+	overloaded.OverloadUntil = availabilityTimePtr(now.Add(10 * time.Minute))
+
+	body := xsciOAIAvailability(t, true, "gpt-6.1", limited, overloaded)
+
+	require.Equal(t, false, body["available"])
+	require.Equal(t, "no_available_accounts", body["code"])
+	require.InDelta(t, 600, body["retry_after_s"], 2)
+}
+
+func TestXSciOpenAIAvailability_SeatPausedOnUsageWindowComesBackAtReset(t *testing.T) {
+	now := time.Now()
+	seat := xsciOAISeat(9460)
+	seat.Extra = map[string]any{
+		"auto_pause_5h_threshold": 0.9,
+		"auto_pause_7d_threshold": 0.95,
+		"codex_5h_used_percent":   100.0,
+		"codex_5h_reset_at":       now.Add(40 * time.Minute).UTC().Format(time.RFC3339),
+		"codex_usage_updated_at":  now.UTC().Format(time.RFC3339),
+	}
+
+	body := xsciOAIAvailability(t, true, "gpt-6.1", seat)
+
+	require.Equal(t, false, body["available"])
+	require.Equal(t, "no_available_accounts", body["code"])
+	require.InDelta(t, 2400, body["retry_after_s"], 2, "the 5 h window's reset, not the 5 s busy default")
+}
+
+func TestXSciOpenAIAvailability_DisabledSeatHasNoRetryAfter(t *testing.T) {
+	seat := xsciOAISeat(9460)
+	seat.Schedulable = false
+	require.Equal(t, map[string]any{"available": false, "code": "no_available_accounts"}, xsciOAIAvailability(t, true, "gpt-6.1", seat))
+}
+
+func TestXSciOpenAIAvailability_ModelNoSeatServes(t *testing.T) {
+	seat := xsciOAISeat(9460)
+	seat.Credentials["model_mapping"] = map[string]any{"gpt-5.4": "gpt-5.4"}
+	require.Equal(t, map[string]any{"available": false, "code": "model_unsupported"}, xsciOAIAvailability(t, true, "gpt-9", seat))
+}
+
+func TestXSciOpenAIAvailability_GroupWithoutMessagesDispatchIs404(t *testing.T) {
+	xsciOAIAvailability(t, false, "gpt-6.1", xsciOAISeat(9460))
+}
+
+// GPT-5.5 retired from ChatGPT sign-in (upstream v0.2.26): a /v1/messages
+// request for it on a seat is model_unsupported, and so is the probe.
+func TestXSciOpenAIAvailability_RetiredModelOnSeatIsUnsupported(t *testing.T) {
+	require.Equal(t, map[string]any{"available": false, "code": "model_unsupported"}, xsciOAIAvailability(t, true, "gpt-5.5", xsciOAISeat(9460)))
+}

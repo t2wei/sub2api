@@ -31,7 +31,8 @@ type keyAvailabilityResponse struct {
 }
 
 // KeyAvailability answers "would a request with this key and model find an
-// account right now?" for the key's group.
+// account right now?" for the key's group. An OpenAI-gateway group is answered
+// by xsciOpenAIKeyAvailability (P198 T4); a composite group is not supported.
 // GET /v1/sub2api/availability?model=<model>
 //
 // It runs the same account filter as count_tokens (SelectAccountForModel):
@@ -61,6 +62,10 @@ func (h *GatewayHandler) KeyAvailability(c *gin.Context) {
 
 	ensureCompositeTargetPlatform(c, apiKey, model)
 	platform := effectiveAPIKeyPlatform(c, apiKey)
+	if platform != service.PlatformComposite && domain.UsesOpenAIGateway(platform) {
+		h.xsciOpenAIKeyAvailability(c, apiKey, model, reqLog) // P198 T4
+		return
+	}
 	if platform == "" || platform == service.PlatformComposite || domain.UsesOpenAIGateway(platform) {
 		h.errorResponse(c, http.StatusNotFound, "not_found_error", "Availability is not supported for this group platform")
 		return
