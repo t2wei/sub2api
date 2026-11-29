@@ -195,6 +195,18 @@ func (r *xsciCompositeAvailRepo) ListModelAvailabilityCandidates(_ context.Conte
 	return r.byPlatforms(platforms, true), nil
 }
 
+// ListAllWithFilters is the native-first membership lookup: bound accounts of
+// one platform, whatever their status.
+func (r *xsciCompositeAvailRepo) ListAllWithFilters(_ context.Context, platform, _, _, _ string, _ int64, _ string) ([]service.Account, error) {
+	var out []service.Account
+	for _, a := range r.accounts {
+		if a.Platform == platform {
+			out = append(out, *a)
+		}
+	}
+	return out, nil
+}
+
 func (r *xsciCompositeAvailRepo) ListSchedulableByPlatform(_ context.Context, platform string) ([]service.Account, error) {
 	return r.byPlatforms([]string{platform}, false), nil
 }
