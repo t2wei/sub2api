@@ -16,11 +16,12 @@ package service
 //     (Group.ResolveMessagesDispatchModel) and served by its OpenAI accounts,
 //     exactly as an openai group with the translation serves it.
 //
-// "Has Claude accounts" is membership, read as composite model ownership reads
-// configuration: accounts bound to the group that are active and switched on
-// (ListModelAvailabilityCandidates); rate limits, cooldowns, overload and
-// temporary unschedulability do not count. An explicit composite route for the
-// model always wins. Pure openai and anthropic groups never come here.
+// "Has Claude accounts" is membership: any Claude account bound to the group,
+// whatever its status — active, rate limited, in error or switched off by hand
+// (P198 T4: an error or a disabled Claude pool is answered as such, never
+// silently switched to GPT; to map Claude models to GPT, unbind the group's
+// Claude accounts). An explicit composite route for the model always wins.
+// Pure openai and anthropic groups never come here.
 
 import (
 	"context"
@@ -32,7 +33,7 @@ import (
 const CompositeRouteSourceMessagesDispatch = "messages_dispatch"
 
 // CompositePlatformMembership reports whether a group has an account of one of
-// platforms bound to it (active and switched on; transient state ignored).
+// platforms bound to it, whatever the account's status.
 type CompositePlatformMembership func(ctx context.Context, groupID int64, platforms []string) (bool, error)
 
 // xsciNativeClaudePlatforms are the platforms whose accounts serve a Claude
@@ -97,9 +98,10 @@ func (r *CompositeRouteResolver) xsciNativeFirst(ctx context.Context, group *Gro
 }
 
 // xsciCompositeHasPlatformAccounts is the GatewayService's
-// CompositePlatformMembership: accounts bound to the group that are active and
-// switched on, an Antigravity account only in mixed scheduling. Cached with
-// composite model ownership (and invalidated with it).
+// CompositePlatformMembership: any account of platforms bound to the group,
+// whatever its status (soft-deleted accounts are gone), an Antigravity account
+// only in mixed scheduling. Cached with composite model ownership (and
+// invalidated with it).
 func (s *GatewayService) xsciCompositeHasPlatformAccounts(ctx context.Context, groupID int64, platforms []string) (bool, error) {
 	if s == nil || s.accountRepo == nil || groupID <= 0 {
 		return false, nil
@@ -112,17 +114,23 @@ func (s *GatewayService) xsciCompositeHasPlatformAccounts(ctx context.Context, g
 			}
 		}
 	}
-	accounts, err := s.accountRepo.ListModelAvailabilityCandidates(ctx, &groupID, platforms, false)
-	if err != nil {
-		return false, err
-	}
 	has := false
-	for i := range accounts {
-		if accounts[i].Platform == PlatformAntigravity && !accounts[i].IsMixedSchedulingEnabled() {
-			continue
+	for _, platform := range platforms {
+		// No status filter: membership, not availability.
+		accounts, err := s.accountRepo.ListAllWithFilters(ctx, platform, "", "", "", groupID, "")
+		if err != nil {
+			return false, err
 		}
-		has = true
-		break
+		for i := range accounts {
+			if accounts[i].Platform == PlatformAntigravity && !accounts[i].IsMixedSchedulingEnabled() {
+				continue
+			}
+			has = true
+			break
+		}
+		if has {
+			break
+		}
 	}
 	if s.modelsListCache != nil {
 		s.modelsListCache.Set(cacheKey, has, s.modelsListCacheTTL)
