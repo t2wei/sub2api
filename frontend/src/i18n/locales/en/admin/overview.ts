@@ -1199,6 +1199,8 @@ export default {
         upstreamModelHint: 'Leave empty to pass the original requested model through: under prefix match each matched model forwards verbatim (e.g. deepseek-v4-flash and deepseek-v4-pro each forwarded as-is); set a value to forward every matched request to that fixed model.',
         notes: 'Notes',
         enabled: 'Enabled',
+        fallback: 'Fallback',
+        fallbackHint: "Applies only when this group has no account of the model's own platform (e.g. a gpt-* model with no OpenAI account); otherwise the model stays on its own accounts. Accounts in error or disabled still count.",
         preview: 'Preview',
         matched: 'Matched',
         notMatched: 'No Match',

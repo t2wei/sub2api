@@ -50,6 +50,7 @@ func (r *compositeModelRouteRepository) Create(ctx context.Context, route *servi
 		SetEndpoint(route.Endpoint).
 		SetPriority(route.Priority).
 		SetEnabled(route.Enabled).
+		SetFallback(route.Fallback). // [OXSCI] P198 T8
 		SetNotes(route.Notes).
 		Save(ctx)
 	if err != nil {
@@ -71,6 +72,7 @@ func (r *compositeModelRouteRepository) Update(ctx context.Context, route *servi
 		SetEndpoint(route.Endpoint).
 		SetPriority(route.Priority).
 		SetEnabled(route.Enabled).
+		SetFallback(route.Fallback). // [OXSCI] P198 T8
 		SetNotes(route.Notes).
 		Save(ctx)
 	if err != nil {
@@ -106,6 +108,7 @@ func compositeModelRouteEntityToService(row *dbent.CompositeModelRoute) *service
 		Endpoint:       row.Endpoint,
 		Priority:       row.Priority,
 		Enabled:        row.Enabled,
+		Fallback:       row.Fallback, // [OXSCI] P198 T8
 		Notes:          derefString(row.Notes),
 		CreatedAt:      row.CreatedAt,
 		UpdatedAt:      row.UpdatedAt,

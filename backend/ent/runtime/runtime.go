@@ -941,6 +941,10 @@ func init() {
 	compositemodelrouteDescEnabled := compositemodelrouteFields[7].Descriptor()
 	// compositemodelroute.DefaultEnabled holds the default value on creation for the enabled field.
 	compositemodelroute.DefaultEnabled = compositemodelrouteDescEnabled.Default.(bool)
+	// compositemodelrouteDescFallback is the schema descriptor for fallback field.
+	compositemodelrouteDescFallback := compositemodelrouteFields[8].Descriptor()
+	// compositemodelroute.DefaultFallback holds the default value on creation for the fallback field.
+	compositemodelroute.DefaultFallback = compositemodelrouteDescFallback.Default.(bool)
 	errorpassthroughruleMixin := schema.ErrorPassthroughRule{}.Mixin()
 	errorpassthroughruleMixinFields0 := errorpassthroughruleMixin[0].Fields()
 	_ = errorpassthroughruleMixinFields0

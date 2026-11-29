@@ -20,8 +20,10 @@ package service
 // whatever its status — active, rate limited, in error or switched off by hand
 // (P198 T4: an error or a disabled Claude pool is answered as such, never
 // silently switched to GPT; to map Claude models to GPT, unbind the group's
-// Claude accounts). An explicit composite route for the model always wins.
-// Pure openai and anthropic groups never come here.
+// Claude accounts). An explicit composite route for the model wins; a route
+// marked fallback only while the group has no Claude accounts (P198 T8,
+// xsci_composite_fallback_route.go). Pure openai and anthropic groups never
+// come here.
 
 import (
 	"context"

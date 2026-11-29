@@ -161,6 +161,20 @@ func (_c *CompositeModelRouteCreate) SetNillableEnabled(v *bool) *CompositeModel
 	return _c
 }
 
+// SetFallback sets the "fallback" field.
+func (_c *CompositeModelRouteCreate) SetFallback(v bool) *CompositeModelRouteCreate {
+	_c.mutation.SetFallback(v)
+	return _c
+}
+
+// SetNillableFallback sets the "fallback" field if the given value is not nil.
+func (_c *CompositeModelRouteCreate) SetNillableFallback(v *bool) *CompositeModelRouteCreate {
+	if v != nil {
+		_c.SetFallback(*v)
+	}
+	return _c
+}
+
 // SetNotes sets the "notes" field.
 func (_c *CompositeModelRouteCreate) SetNotes(v string) *CompositeModelRouteCreate {
 	_c.mutation.SetNotes(v)
@@ -255,6 +269,10 @@ func (_c *CompositeModelRouteCreate) defaults() error {
 		v := compositemodelroute.DefaultEnabled
 		_c.mutation.SetEnabled(v)
 	}
+	if _, ok := _c.mutation.Fallback(); !ok {
+		v := compositemodelroute.DefaultFallback
+		_c.mutation.SetFallback(v)
+	}
 	return nil
 }
 
@@ -314,6 +332,9 @@ func (_c *CompositeModelRouteCreate) check() error {
 	}
 	if _, ok := _c.mutation.Enabled(); !ok {
 		return &ValidationError{Name: "enabled", err: errors.New(`ent: missing required field "CompositeModelRoute.enabled"`)}
+	}
+	if _, ok := _c.mutation.Fallback(); !ok {
+		return &ValidationError{Name: "fallback", err: errors.New(`ent: missing required field "CompositeModelRoute.fallback"`)}
 	}
 	if len(_c.mutation.GroupIDs()) == 0 {
 		return &ValidationError{Name: "group", err: errors.New(`ent: missing required edge "CompositeModelRoute.group"`)}
@@ -384,6 +405,10 @@ func (_c *CompositeModelRouteCreate) createSpec() (*CompositeModelRoute, *sqlgra
 	if value, ok := _c.mutation.Enabled(); ok {
 		_spec.SetField(compositemodelroute.FieldEnabled, field.TypeBool, value)
 		_node.Enabled = value
+	}
+	if value, ok := _c.mutation.Fallback(); ok {
+		_spec.SetField(compositemodelroute.FieldFallback, field.TypeBool, value)
+		_node.Fallback = value
 	}
 	if value, ok := _c.mutation.Notes(); ok {
 		_spec.SetField(compositemodelroute.FieldNotes, field.TypeString, value)
@@ -587,6 +612,18 @@ func (u *CompositeModelRouteUpsert) SetEnabled(v bool) *CompositeModelRouteUpser
 // UpdateEnabled sets the "enabled" field to the value that was provided on create.
 func (u *CompositeModelRouteUpsert) UpdateEnabled() *CompositeModelRouteUpsert {
 	u.SetExcluded(compositemodelroute.FieldEnabled)
+	return u
+}
+
+// SetFallback sets the "fallback" field.
+func (u *CompositeModelRouteUpsert) SetFallback(v bool) *CompositeModelRouteUpsert {
+	u.Set(compositemodelroute.FieldFallback, v)
+	return u
+}
+
+// UpdateFallback sets the "fallback" field to the value that was provided on create.
+func (u *CompositeModelRouteUpsert) UpdateFallback() *CompositeModelRouteUpsert {
+	u.SetExcluded(compositemodelroute.FieldFallback)
 	return u
 }
 
@@ -804,6 +841,20 @@ func (u *CompositeModelRouteUpsertOne) SetEnabled(v bool) *CompositeModelRouteUp
 func (u *CompositeModelRouteUpsertOne) UpdateEnabled() *CompositeModelRouteUpsertOne {
 	return u.Update(func(s *CompositeModelRouteUpsert) {
 		s.UpdateEnabled()
+	})
+}
+
+// SetFallback sets the "fallback" field.
+func (u *CompositeModelRouteUpsertOne) SetFallback(v bool) *CompositeModelRouteUpsertOne {
+	return u.Update(func(s *CompositeModelRouteUpsert) {
+		s.SetFallback(v)
+	})
+}
+
+// UpdateFallback sets the "fallback" field to the value that was provided on create.
+func (u *CompositeModelRouteUpsertOne) UpdateFallback() *CompositeModelRouteUpsertOne {
+	return u.Update(func(s *CompositeModelRouteUpsert) {
+		s.UpdateFallback()
 	})
 }
 
@@ -1190,6 +1241,20 @@ func (u *CompositeModelRouteUpsertBulk) SetEnabled(v bool) *CompositeModelRouteU
 func (u *CompositeModelRouteUpsertBulk) UpdateEnabled() *CompositeModelRouteUpsertBulk {
 	return u.Update(func(s *CompositeModelRouteUpsert) {
 		s.UpdateEnabled()
+	})
+}
+
+// SetFallback sets the "fallback" field.
+func (u *CompositeModelRouteUpsertBulk) SetFallback(v bool) *CompositeModelRouteUpsertBulk {
+	return u.Update(func(s *CompositeModelRouteUpsert) {
+		s.SetFallback(v)
+	})
+}
+
+// UpdateFallback sets the "fallback" field to the value that was provided on create.
+func (u *CompositeModelRouteUpsertBulk) UpdateFallback() *CompositeModelRouteUpsertBulk {
+	return u.Update(func(s *CompositeModelRouteUpsert) {
+		s.UpdateFallback()
 	})
 }
 
