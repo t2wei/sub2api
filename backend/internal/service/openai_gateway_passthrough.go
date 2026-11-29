@@ -1807,6 +1807,9 @@ func openAIStreamFailedEventShouldFailover(payload []byte, message string) bool 
 	if hit, _, _ := detectOpenAICyberPolicy(payload); hit {
 		return false
 	}
+	if _, ok := detectOpenAIPolicyBlock(payload); ok { // [OXSCI] P198 T4: bio_policy & co. are the upstream's answer
+		return false
+	}
 	if isOpenAIContextWindowError(message, payload) {
 		return false
 	}
@@ -1859,6 +1862,9 @@ func openAIStreamErrorEventShouldFailover(payload []byte, message string) bool {
 	if hit, _, _ := detectOpenAICyberPolicy(payload); hit {
 		return false
 	}
+	if _, ok := detectOpenAIPolicyBlock(payload); ok { // [OXSCI] P198 T4: bio_policy & co. are the upstream's answer
+		return false
+	}
 	if isOpenAIContextWindowError(message, payload) {
 		return false
 	}
@@ -1891,6 +1897,9 @@ func (s *OpenAIGatewayService) handleOpenAIStreamTerminalAccountSideEffects(
 	canonicalModel ...string,
 ) (int, bool) {
 	statusCode := openAIStreamFailureStatus(payload, message)
+	if _, ok := detectOpenAIPolicyBlock(payload); ok { // [OXSCI] P198 T4: no account side effects for a policy block
+		return statusCode, false
+	}
 	if statusCode == http.StatusServiceUnavailable && (account == nil || account.Platform != PlatformOpenAI) {
 		return statusCode, false
 	}
