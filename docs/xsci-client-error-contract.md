@@ -581,7 +581,41 @@ model on `/v1/messages` and its count_tokens:
 - the group has none and Messages dispatch is on: the model is mapped by the
   group's Messages dispatch mapping (`messages_dispatch_model_config`, now kept
   on composite groups) and served by its OpenAI accounts;
-- an explicit composite route for the model always wins.
+- an explicit composite route for the model wins — a route marked
+  `fallback` only under the rule below.
+
+**Fallback routes** (P198 T8, the user's rule: native first in both
+directions, one route table for both). A composite route marked
+`"fallback": true` applies only while the group has no account of the
+requested model's **own platform** bound to it — the platform the model-name
+detector gives it (`claude-*` → anthropic, Bedrock included, and Antigravity
+accounts in mixed scheduling; `gpt-*` → openai; `gemini-*` → gemini, and
+mixed Antigravity; …). "Has an account" is the same membership as native
+first: any status — an own-platform account in error, disabled or switched
+off by hand still counts, and a failed lookup counts as having one. When the
+group has one, the fallback route is skipped and resolution goes on as if it
+were not there: the next matching route that is not a fallback, account
+ownership, the detector, native first. A model the detector cannot place has
+no own platform, so its fallback routes always apply. Routes not marked
+fallback keep winning as before (the mark defaults to false). It holds on
+every endpoint the route matches (`/v1/messages`, count_tokens,
+`/v1/responses`, `/v1/chat/completions`, …), for the availability probe too.
+The pair the rule names (data in the group's route table, set in the admin
+UI or `POST /api/v1/admin/groups/{id}/composite-routes`; nothing ships
+configured):
+
+| public model | match | target | upstream model | fallback |
+|---|---|---|---|---|
+| `gpt-6.1-sol` | exact | anthropic | `claude-opus-5-5` | yes |
+| `claude-opus-` | prefix | openai | `gpt-6.1-sol` | yes |
+
+so a GPT model reaches Claude accounts only through a fallback route and only
+in a group without OpenAI accounts; a Claude model in a group without Claude
+accounts takes its fallback route when one matches, else the Messages
+dispatch mapping above. A Claude → GPT route served on `/v1/messages` goes
+through the Messages translation, so it needs Messages dispatch on, like any
+route to openai there. Pure openai and anthropic groups have no composite
+routes: a group that needs cross-vendor fallback is made a composite group.
 
 What the client sees is then the table of the platform the request landed
 on: §2 for a Claude model on Claude accounts (the test drives every §2 row

@@ -37,6 +37,8 @@ const (
 	FieldPriority = "priority"
 	// FieldEnabled holds the string denoting the enabled field in the database.
 	FieldEnabled = "enabled"
+	// FieldFallback holds the string denoting the fallback field in the database.
+	FieldFallback = "fallback"
 	// FieldNotes holds the string denoting the notes field in the database.
 	FieldNotes = "notes"
 	// EdgeGroup holds the string denoting the group edge name in mutations.
@@ -66,6 +68,7 @@ var Columns = []string{
 	FieldEndpoint,
 	FieldPriority,
 	FieldEnabled,
+	FieldFallback,
 	FieldNotes,
 }
 
@@ -115,6 +118,8 @@ var (
 	DefaultPriority int
 	// DefaultEnabled holds the default value on creation for the "enabled" field.
 	DefaultEnabled bool
+	// DefaultFallback holds the default value on creation for the "fallback" field.
+	DefaultFallback bool
 )
 
 // OrderOption defines the ordering options for the CompositeModelRoute queries.
@@ -178,6 +183,11 @@ func ByPriority(opts ...sql.OrderTermOption) OrderOption {
 // ByEnabled orders the results by the enabled field.
 func ByEnabled(opts ...sql.OrderTermOption) OrderOption {
 	return sql.OrderByField(FieldEnabled, opts...).ToFunc()
+}
+
+// ByFallback orders the results by the fallback field.
+func ByFallback(opts ...sql.OrderTermOption) OrderOption {
+	return sql.OrderByField(FieldFallback, opts...).ToFunc()
 }
 
 // ByNotes orders the results by the notes field.

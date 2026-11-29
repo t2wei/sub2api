@@ -715,6 +715,8 @@ export interface CompositeModelRoute {
   endpoint: CompositeRouteEndpoint
   priority: number
   enabled: boolean
+  /** [OXSCI] P198 T8: applies only while the group has no account of the model's own platform. */
+  fallback?: boolean
   notes: string
   created_at?: string
   updated_at?: string
@@ -728,6 +730,7 @@ export interface CompositeModelRouteInput {
   endpoint: CompositeRouteEndpoint
   priority?: number
   enabled?: boolean
+  fallback?: boolean
   notes?: string
 }
 

@@ -240,6 +240,13 @@ func xsciCompositeSeat(id int64) *service.Account {
 
 func xsciCompositeAvailability(t *testing.T, model string, accounts ...*service.Account) (int, map[string]any) {
 	t.Helper()
+	return xsciCompositeAvailabilityWithRoutes(t, nil, model, accounts...)
+}
+
+// xsciCompositeAvailabilityWithRoutes is xsciCompositeAvailability for a
+// group with composite routes (P198 T8: fallback routes).
+func xsciCompositeAvailabilityWithRoutes(t *testing.T, routes []service.CompositeModelRoute, model string, accounts ...*service.Account) (int, map[string]any) {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	cfg := &config.Config{RunMode: config.RunModeSimple}
 	repo := &xsciCompositeAvailRepo{accounts: accounts}
@@ -248,7 +255,11 @@ func xsciCompositeAvailability(t *testing.T, model string, accounts ...*service.
 		AllowMessagesDispatch:       true,
 		MessagesDispatchModelConfig: service.OpenAIMessagesDispatchModelConfig{OpusMappedModel: "gpt-6.1"},
 	}
-	resolver := service.NewCompositeRouteResolver(nil)
+	var routeRepo service.CompositeModelRouteRepository
+	if len(routes) > 0 {
+		routeRepo = xsciCompositeRouteRepo{routes: routes}
+	}
+	resolver := service.NewCompositeRouteResolver(routeRepo)
 	schedulerCache := &groupScopedSchedulerCache{fakeSchedulerCache: &fakeSchedulerCache{accounts: accounts}}
 	gatewayService := service.NewGatewayService(
 		repo, &groupMapRepo{fakeGroupRepo: &fakeGroupRepo{}, groups: map[int64]*service.Group{group.ID: group}},
