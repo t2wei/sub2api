@@ -20,9 +20,11 @@ export function supportsMessagesDispatchPlatform(platform: string): boolean {
 export function createDefaultMessagesDispatchFormState(): MessagesDispatchFormState {
   return {
     allow_messages_dispatch: false,
-    opus_mapped_model: "gpt-5.4",
-    sonnet_mapped_model: "gpt-5.3-codex",
-    haiku_mapped_model: "gpt-5.4-mini",
+    // [OXSCI] P198 T9: GPT-6 family defaults, as the backend
+    // (openai_messages_dispatch.go).
+    opus_mapped_model: "gpt-6.2-astra",
+    sonnet_mapped_model: "gpt-6.2-sol",
+    haiku_mapped_model: "gpt-6-luna",
     exact_model_mappings: [],
   };
 }
