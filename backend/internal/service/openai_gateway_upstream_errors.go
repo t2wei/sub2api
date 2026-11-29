@@ -895,7 +895,9 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		http.StatusBadGateway, "api_error", "Upstream request failed",
 	); matched {
 		MarkResponseCommitted(c)
-		writeError(c, status, errType, errMsg)
+		if !xsciWriteOpenAICompatPassthrough(c, status, errMsg, resp.StatusCode, resp.Header, body) { // [OXSCI] P198 T4
+			writeError(c, status, errType, errMsg)
+		}
 		if upstreamMsg == "" {
 			upstreamMsg = errMsg
 		}
@@ -921,7 +923,11 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 			Detail:             upstreamDetail,
 		})
 		MarkResponseCommitted(c)
-		writeError(c, http.StatusInternalServerError, "api_error", "Upstream gateway error")
+		if XSciAnthropicSurface(c) { // [OXSCI] P198 T4
+			XSciWriteGatewayError(c, XSciGatewayError{Status: http.StatusBadGateway, Code: XSciCodeUpstreamRequestFailed, Message: xsciMsgUpstreamFailed, Upstream: xsciUpstreamAnswerOf(resp.StatusCode, resp.Header, body)}, false)
+		} else {
+			writeError(c, http.StatusInternalServerError, "api_error", "Upstream gateway error")
+		}
 		if upstreamMsg == "" {
 			return nil, fmt.Errorf("upstream error: %d (not in custom error codes)", resp.StatusCode)
 		}
@@ -975,6 +981,8 @@ func (s *OpenAIGatewayService) handleCompatErrorResponse(
 		errType = "api_error"
 	}
 
-	writeError(c, resp.StatusCode, errType, upstreamMsg)
+	if !xsciWriteUpstreamAnswer(c, account, resp.StatusCode, resp.Header, body) { // [OXSCI] P198 T4: (a) on /v1/messages
+		writeError(c, resp.StatusCode, errType, upstreamMsg)
+	}
 	return nil, fmt.Errorf("upstream error: %d %s", resp.StatusCode, upstreamMsg)
 }

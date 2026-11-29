@@ -99,7 +99,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	billingModel := resolveOpenAIForwardModel(account, normalizedModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
 	if err := validateGPT61RawEffort(body, upstreamModel); err != nil {
-		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		if !xsciWriteOpenAIRequestRule(c, err) { // [OXSCI] P198 T4
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		}
 		return nil, err
 	}
 	promptCacheKey = strings.TrimSpace(promptCacheKey)
@@ -247,7 +249,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 			PreserveToolCallIDs:     true,
 		})
 		if codexResult.Error != nil {
-			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", codexResult.Error.Error())
+			writeAnthropicGatewayError(c, http.StatusBadRequest, "invalid_request_error", codexResult.Error.Error())
 			return nil, codexResult.Error
 		}
 		setCodexToolNameReverse(c, codexResult.ToolNameReverse)
@@ -322,7 +324,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if policyErr != nil {
 			if IsReasoningEffortPolicyDenied(policyErr) {
 				MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-				writeAnthropicError(c, http.StatusForbidden, "forbidden_error", policyErr.Error())
+				writeAnthropicGatewayError(c, http.StatusForbidden, "forbidden_error", policyErr.Error())
 			}
 			return nil, policyErr
 		}
@@ -335,7 +337,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 
 	if err := validateGPT61CompatRequest(responsesBody, upstreamModel); err != nil {
-		writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		if !xsciWriteOpenAIRequestRule(c, err) { // [OXSCI] P198 T4
+			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
+		}
 		return nil, err
 	}
 
@@ -347,7 +351,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		var blocked *OpenAIFastBlockedError
 		if errors.As(policyErr, &blocked) {
 			MarkOpsClientBusinessLimited(c, OpsClientBusinessLimitedReasonLocalPolicyDenied)
-			writeAnthropicError(c, http.StatusForbidden, "forbidden_error", blocked.Message)
+			writeAnthropicGatewayError(c, http.StatusForbidden, "forbidden_error", blocked.Message)
 		}
 		return nil, policyErr
 	}
@@ -485,6 +489,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	// 8. Handle error response with failover
 	if resp.StatusCode >= 400 {
 		respBody, upstreamMsg := s.readOpenAIUpstreamError(resp)
+		if result, err, answered := s.xsciAnswerOpenAIPolicyRefusalHTTP(c, resp, respBody, clientStream, originalModel, billingModel, upstreamModel, startTime); answered { // [OXSCI] P198 T4
+			return result, err
+		}
 		if !agentIdentityTaskRecoveryWasTried(ctx) && s.isAgentIdentityAccount(ctx, account) && isAgentIdentityTaskInvalidHTTPResponse(resp.StatusCode, respBody) {
 			expectedTaskID := account.GetCredential("task_id")
 			if err := s.recoverAgentIdentityTask(ctx, account, expectedTaskID); err != nil {
@@ -630,6 +637,7 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 
 	finalResponse, usage, acc, prior, err := s.readOpenAICompatBufferedTerminal(resp, c, account, "openai messages buffered", requestID)
 	if err != nil {
+		xsciWriteOpenAIBufferedStreamBroken(c) // [OXSCI] P198 T4
 		var readErr *openAICompatBufferedReadError
 		if errors.As(err, &readErr) && readErr != nil {
 			return nil, readErr.cause
@@ -638,7 +646,9 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 	}
 
 	if finalResponse == nil {
-		writeAnthropicError(c, http.StatusBadGateway, "api_error", "Upstream stream ended without a terminal response event")
+		if !xsciWriteOpenAIBufferedStreamBroken(c) { // [OXSCI] P198 T4
+			writeAnthropicError(c, http.StatusBadGateway, "api_error", "Upstream stream ended without a terminal response event")
+		}
 		return nil, fmt.Errorf("upstream stream ended without terminal event")
 	}
 	observer := upstreamResponseModelObserverFromContext(c)
@@ -651,6 +661,14 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 
 	if strings.TrimSpace(finalResponse.Status) == "failed" {
 		payload, _ := json.Marshal(gin.H{"type": "response.failed", "response": finalResponse})
+		if blk, ok := xsciOpenAIPolicyBlockOnSurface(c, payload); ok { // [OXSCI] P198 T4: a policy block is a refusal
+			s.xsciWriteBufferedOpenAIPolicyRefusal(c, resp, finalResponse, acc, usage, blk, payload, originalModel)
+			return xsciOpenAIPolicyRefusalReturn(c, &OpenAIForwardResult{
+				RequestID: requestID, UpstreamHeaders: resp.Header, ResponseID: finalResponse.ID, Usage: usage,
+				Model: originalModel, BillingModel: billingModel, UpstreamModel: upstreamModel,
+				UpstreamResponseModel: observedUpstreamResponseModel(c), Stream: false, Duration: time.Since(startTime),
+			})
+		}
 		if hit, code, msg := detectOpenAICyberPolicy(payload); hit {
 			MarkOpsCyberPolicy(c, CyberPolicyMark{
 				Code:           code,
@@ -674,9 +692,11 @@ func (s *OpenAIGatewayService) handleAnthropicBufferedStreamingResponse(
 		message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "http_error", payload, message)
 		// 统一走语义状态推断 + body 归一化（与 /v1/responses 路径一致），
 		// 使按错误码配置的透传规则可命中。
-		if status, errType, errMsg, matched := applyOpenAIStreamFailedErrorPassthroughRule(
-			c, account.Platform, payload, message,
-		); matched {
+		ruleStatus, errType, errMsg, matched := applyOpenAIStreamFailedErrorPassthroughRule(c, account.Platform, payload, message)
+		if xsciWriteOpenAIUpstreamFailure(c, payload, message, requestID, xsciOpenAIRuleAnswer{matched: matched, status: ruleStatus, message: errMsg}, false) { // [OXSCI] P198 T4
+			return nil, fmt.Errorf("upstream response failed: %s", message)
+		}
+		if status := ruleStatus; matched {
 			if errMsg == "" {
 				errMsg = message
 			}
@@ -787,9 +807,13 @@ func openAICompatTerminalResponse(event *apicompat.ResponsesStreamEvent, payload
 		if message == "" {
 			message = "Upstream response failed"
 		}
+		code := event.Code
+		if code == "" { // [OXSCI] P198 T4: {"type":"error","error":{"code":…}} keeps its code
+			code = strings.TrimSpace(gjson.GetBytes(payload, "error.code").String())
+		}
 		return &apicompat.ResponsesResponse{
 			Status: "failed",
-			Error:  &apicompat.ResponsesError{Code: event.Code, Message: message},
+			Error:  &apicompat.ResponsesError{Code: code, Message: message},
 		}
 	default:
 		return nil
@@ -1178,6 +1202,25 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 			// 回写让客户端感知并停止重试（F4），丢弃后续转换输出。
 			if eventType == "response.failed" || isBareErrorEvent {
 				payloadBytes := []byte(payload)
+				if blk, ok := xsciOpenAIPolicyBlockOnSurface(c, payloadBytes); ok { // [OXSCI] P198 T4: a policy block is a refusal
+					xsciMarkOpenAIPolicyRefusal(c, blk, payloadBytes, http.StatusOK, true, usage)
+					if !clientDisconnected {
+						for _, evt := range apicompat.ResponsesAnthropicRefusalEvents(state, blk.Category, blk.Message, openAIPolicyRefusalUsage(payloadBytes)) {
+							sse, err := apicompat.ResponsesAnthropicEventToSSE(evt)
+							if err != nil {
+								continue
+							}
+							if err := emit(sse, true); err != nil {
+								clientDisconnected = true
+								break
+							}
+						}
+						if !clientDisconnected {
+							c.Writer.Flush()
+						}
+					}
+					return true
+				}
 				if hit, code, msg := detectOpenAICyberPolicy(payloadBytes); hit {
 					MarkOpsCyberPolicy(c, CyberPolicyMark{
 						Code:           code,
@@ -1214,11 +1257,13 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 				s.handleOpenAIStreamTerminalAccountSideEffects(c, account, payloadBytes, message, resp.Header, upstreamModel)
 				message = s.recordOpenAIStreamUpstreamError(c, account, false, requestID, "http_error", payloadBytes, message)
 				errStatus, errType, errMsg := http.StatusBadGateway, "api_error", message
+				rule := xsciOpenAIRuleAnswer{}
 				// 统一走语义状态推断 + body 归一化（与 /v1/responses 路径一致），
 				// 使按错误码配置的透传规则可命中。
 				if status, et, em, matched := applyOpenAIStreamFailedErrorPassthroughRule(
 					c, account.Platform, payloadBytes, message,
 				); matched {
+					rule = xsciOpenAIRuleAnswer{matched: true, status: status, message: em}
 					if em == "" {
 						em = errMsg
 					}
@@ -1226,7 +1271,9 @@ func (s *OpenAIGatewayService) handleAnthropicStreamingResponse(
 					MarkResponseCommitted(c)
 				}
 				if !clientDisconnected {
-					if !clientOutputStarted && held.Len() == 0 {
+					if xsciWriteOpenAIUpstreamFailure(c, payloadBytes, message, requestID, rule, clientOutputStarted) { // [OXSCI] P198 T4
+						clientOutputStarted = true
+					} else if !clientOutputStarted && held.Len() == 0 {
 						writeAnthropicError(c, errStatus, errType, errMsg)
 						clientOutputStarted = true
 					} else if emit(buildAnthropicStreamErrorSSE(errType, errMsg), true) == nil {
@@ -1516,6 +1563,18 @@ func writeAnthropicError(c *gin.Context, statusCode int, errType, message string
 			"message": message,
 		},
 	})
+}
+
+// writeAnthropicGatewayError writes an answer the translation computed itself
+// (a request it rejects before sending). On the Anthropic surface it is a
+// contract gateway answer with a code ([OXSCI] P198 T4); elsewhere it is
+// writeAnthropicError.
+func writeAnthropicGatewayError(c *gin.Context, statusCode int, errType, message string) {
+	if XSciAnthropicSurface(c) {
+		XSciWriteGatewayError(c, XSciClassifyGatewayError(statusCode, errType, "", message), false)
+		return
+	}
+	writeAnthropicError(c, statusCode, errType, message)
 }
 
 // buildAnthropicStreamErrorSSE builds one Anthropic SSE `error` event so a
