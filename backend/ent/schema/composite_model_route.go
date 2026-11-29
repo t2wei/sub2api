@@ -68,6 +68,11 @@ func (CompositeModelRoute) Fields() []ent.Field {
 			Comment("Lower values win within the same match strength."),
 		field.Bool("enabled").
 			Default(true),
+		// [OXSCI] P198 T8: a fallback route applies only while the group has no
+		// account of the requested model's own platform (native first).
+		field.Bool("fallback").
+			Default(false).
+			Comment("Applies only when the group has no account of the model's own platform."),
 		field.String("notes").
 			Optional().
 			Nillable().

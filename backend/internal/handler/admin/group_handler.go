@@ -346,6 +346,7 @@ type CompositeRouteRequest struct {
 	Endpoint       string `json:"endpoint" binding:"omitempty,oneof=any messages count_tokens responses chat_completions embeddings images gemini"`
 	Priority       int    `json:"priority"`
 	Enabled        *bool  `json:"enabled"`
+	Fallback       *bool  `json:"fallback"` // [OXSCI] P198 T8: applies only while the group has no account of the model's own platform; omitted = false (PUT replaces the route)
 	Notes          string `json:"notes"`
 }
 
@@ -530,6 +531,7 @@ func compositeRouteRequestToInput(req CompositeRouteRequest, defaultEnabled bool
 		Endpoint:       req.Endpoint,
 		Priority:       req.Priority,
 		Enabled:        enabled,
+		Fallback:       req.Fallback != nil && *req.Fallback, // [OXSCI] P198 T8
 		Notes:          req.Notes,
 	}
 }
