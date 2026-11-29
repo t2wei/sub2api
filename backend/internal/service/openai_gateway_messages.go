@@ -98,7 +98,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	// 2. Model mapping
 	billingModel := resolveOpenAIForwardModel(account, normalizedModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
-	if err := validateGPT61RawEffort(body, upstreamModel); err != nil {
+	// [OXSCI] P198 T9: a Claude model sent to GPT by the dispatch mapping gets
+	// the effort adapted below instead of a 400 (xsci_openai_dispatch_effort.go).
+	dispatchMappedClaude := xsciDispatchMappedClaudeModel(account, normalizedModel, defaultMappedModel)
+	if err := validateGPT61RawEffort(body, upstreamModel); err != nil && !dispatchMappedClaude {
 		if !xsciWriteOpenAIRequestRule(c, err) { // [OXSCI] P198 T4
 			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		}
@@ -137,28 +140,23 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		}
 		compatPromptCacheInjected = promptCacheKey != ""
 	}
-	compatReplayTrimmed := false
 	compatReplayGuardEnabled := shouldAutoInjectPromptCacheKeyForCompat(upstreamModel)
-	compatContinuationEnabled := openAICompatContinuationEnabled(account, upstreamModel)
+	// [OXSCI] P198 T9 (A2): every turn carries the full history, on API keys as
+	// on ChatGPT seats: no previous_response_id (store is false) and no 12-message
+	// tail trim (xsciOpenAIMessagesContinuationEnabled).
+	compatContinuationEnabled := xsciOpenAIMessagesContinuationEnabled(account, upstreamModel)
 	previousResponseID := ""
 	if compatContinuationEnabled {
 		previousResponseID = s.getOpenAICompatSessionResponseID(ctx, c, account, promptCacheKey)
 	}
-	compatContinuationDisabled := compatContinuationEnabled &&
-		s.isOpenAICompatSessionContinuationDisabled(ctx, c, account, promptCacheKey)
 	compatTurnState := ""
-	// ChatGPT/Codex credentials rely on session_id + x-codex-turn-state; trimming to a
-	// sliding 12-message window makes the cached prefix stall at system/tools.
-	// Keep full replay there so upstream prompt caching can grow turn by turn.
-	if compatReplayGuardEnabled && !account.UsesOpenAICodexProtocol() && previousResponseID == "" && !compatContinuationDisabled {
-		compatReplayTrimmed = applyAnthropicCompatFullReplayGuard(&anthropicReq)
-	}
 
-	// 3. Convert Anthropic → Responses after compatibility-only replay guard.
+	// 3. Convert Anthropic → Responses.
 	anthropicReq.Model = upstreamModel
 	responsesReq, err := apicompat.AnthropicToResponsesWithOptions(&anthropicReq, apicompat.AnthropicToResponsesOptions{
 		MinOutputTokens:                configuredMinOutputTokens(s.cfg),
 		DeferReasoningEffortValidation: true,
+		ReplayOpenAIReasoning:          xsciReplaysOpenAIReasoning(account), // [OXSCI] P198 T9 (A1)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("convert anthropic to responses: %w", err)
@@ -187,6 +185,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	responsesReq.Model = upstreamModel
 	if responsesReq.Reasoning != nil {
 		responsesReq.Reasoning.Effort = openAICompatAnthropicReasoningEffort(&anthropicReq, upstreamModel, responsesReq.Reasoning.Effort)
+		if dispatchMappedClaude { // [OXSCI] P198 T9
+			responsesReq.Reasoning.Effort = xsciRaiseRejectedReasoningEffort(upstreamModel, responsesReq.Reasoning.Effort)
+		}
 	}
 	if previousResponseID != "" {
 		responsesReq.PreviousResponseID = previousResponseID
@@ -208,12 +209,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		logFields = append(logFields,
 			zap.Bool("compat_prompt_cache_key_injected", true),
 			zap.String("compat_prompt_cache_key_sha256", hashSensitiveValueForLog(promptCacheKey)),
-		)
-	}
-	if compatReplayTrimmed {
-		logFields = append(logFields,
-			zap.Bool("compat_full_replay_trimmed", true),
-			zap.Int("compat_messages_after_trim", len(anthropicReq.Messages)),
 		)
 	}
 	if previousResponseID != "" {
@@ -524,6 +519,12 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 				)
 				return s.ForwardAsAnthropic(markGrokEncryptedContentStripRetried(ctx), c, account, strippedBody, promptCacheKey, defaultMappedModel)
 			}
+		}
+		// [OXSCI] P198 T9 (A1): an OpenAI account that cannot decrypt the
+		// replayed reasoning gets the request once more without it, on the
+		// same account, before any account error handling or failover.
+		if result, err, retried := s.xsciRetryOpenAIMessagesWithoutReasoning(ctx, c, account, body, responsesBody, promptCacheKey, defaultMappedModel, resp.StatusCode, upstreamMsg, respBody); retried {
+			return result, err
 		}
 		if foErr := s.failoverOpenAIUpstreamHTTPError(ctx, c, account, resp, respBody, upstreamMsg, upstreamModel); foErr != nil {
 			return nil, foErr
