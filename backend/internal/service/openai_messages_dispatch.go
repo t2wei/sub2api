@@ -113,7 +113,10 @@ func (g *Group) ResolveMessagesDispatchModel(requestedModel string) string {
 }
 
 func sanitizeGroupMessagesDispatchFields(g *Group) {
-	if g == nil || g.Platform == PlatformOpenAI {
+	// [OXSCI] P198 T4: a composite group keeps its Messages dispatch mapping, the
+	// mapping a Claude model takes when the group has no Claude accounts
+	// (xsci_composite_messages_route.go).
+	if g == nil || g.Platform == PlatformOpenAI || g.Platform == PlatformComposite {
 		return
 	}
 	if g.Platform != PlatformComposite {

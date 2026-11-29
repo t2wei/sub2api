@@ -124,16 +124,19 @@ type oceUpstream struct {
 	mu      sync.Mutex
 	replies []oceReply
 	calls   int
+	models  []string // the model of each upstream request
 }
 
 func (u *oceUpstream) Do(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+	var sent []byte
 	if req != nil && req.Body != nil {
-		_, _ = io.Copy(io.Discard, req.Body)
+		sent, _ = io.ReadAll(req.Body)
 		_ = req.Body.Close()
 	}
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	u.calls++
+	u.models = append(u.models, gjson.GetBytes(sent, "model").String())
 	if len(u.replies) == 0 {
 		return nil, errors.New("contract upstream: no reply scripted")
 	}
@@ -184,6 +187,11 @@ type oceEnv struct {
 	group       *service.Group
 	rules       []*model.ErrorPassthroughRule
 	userSlotErr error
+	// composite runs the request through a composite group (P198 T2 Q3)
+	// with the composite-route resolution of routes/gateway.go.
+	composite bool
+	// resolvedTargets records the platform each composite resolution chose.
+	resolvedTargets []string
 }
 
 func newOCEEnv() *oceEnv {
@@ -263,6 +271,21 @@ func (e *oceEnv) send(t *testing.T, body string) *httptest.ResponseRecorder {
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: apiKey.User.ID, Concurrency: 1})
 		c.Next()
 	})
+	if e.composite {
+		e.group.Platform = service.PlatformComposite
+		resolver := service.NewCompositeRouteResolver(nil)
+		resolver.SetPlatformMembership(func(_ context.Context, _ int64, platforms []string) (bool, error) {
+			for _, a := range e.accounts {
+				for _, p := range platforms {
+					if a.Platform == p {
+						return true, nil
+					}
+				}
+			}
+			return false, nil
+		})
+		router.Use(ceCompositeTarget(resolver, func(platform string) { e.resolvedTargets = append(e.resolvedTargets, platform) }))
+	}
 	router.POST("/v1/messages", h.Messages)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "/v1/messages", bytes.NewBufferString(body))
@@ -585,11 +608,23 @@ func oceCheck(t *testing.T, row oceRow, d oceDrive, e *oceEnv, rec *httptest.Res
 }
 
 func TestXSciOpenAIClientErrorContract(t *testing.T) {
+	oceRunContract(t, false)
+}
+
+// TestXSciOpenAIClientErrorContractCompositeGroup drives every §10.2 row again
+// with the key's group a composite group whose GPT model resolves to its
+// OpenAI accounts (P198 T2 Q3: one composite key per environment).
+func TestXSciOpenAIClientErrorContractCompositeGroup(t *testing.T) {
+	oceRunContract(t, true)
+}
+
+func oceRunContract(t *testing.T, composite bool) {
 	for _, row := range ceOpenAIContract {
 		require.NotEmpty(t, row.drives, "row %s has no drive", row.ID)
 		for _, d := range row.drives {
 			t.Run(row.ID+"/"+d.name, func(t *testing.T) {
 				e := newOCEEnv()
+				e.composite = composite
 				if d.env != nil {
 					d.env(e)
 				}
@@ -597,6 +632,12 @@ func TestXSciOpenAIClientErrorContract(t *testing.T) {
 				oceCheck(t, row, d, e, rec)
 				if d.check != nil {
 					d.check(t, e, rec)
+				}
+				if composite {
+					require.NotEmpty(t, e.resolvedTargets, "the request went through the composite resolution")
+					for _, target := range e.resolvedTargets {
+						require.Equal(t, service.PlatformOpenAI, target)
+					}
 				}
 			})
 		}
@@ -693,4 +734,44 @@ func TestXSciOpenAIClientErrorContractMatchesDoc(t *testing.T) {
 	sort.Strings(sortedGo)
 	sort.Strings(semIDs)
 	require.Equal(t, sortedGo, semIDs, "doc §10.3 explains every row of §10.2")
+}
+
+// ---- native first (P198 T2 Q3, the user's rule) ----
+
+func oceNativeFirstGroup(platform string) *service.Group {
+	return &service.Group{
+		ID: 9800, Hydrated: true, Platform: platform, Status: service.StatusActive, AllowMessagesDispatch: true,
+		MessagesDispatchModelConfig: service.OpenAIMessagesDispatchModelConfig{OpusMappedModel: "gpt-6.1"},
+	}
+}
+
+// A composite group with no Claude accounts serves a Claude model on its
+// OpenAI accounts, mapped by the group's Messages dispatch mapping.
+func TestXSciNativeFirst_CompositeWithoutClaudeAccountsMapsClaudeToGPT(t *testing.T) {
+	e := newOCEEnv()
+	e.composite = true
+	e.group = oceNativeFirstGroup(service.PlatformComposite)
+	e.reply(oceReply{status: 200, body: oceSSE(oceCreated, oceText, oceCompleted)})
+
+	rec := e.do(t, strings.ReplaceAll(oceStreamBody, oceModel, "claude-opus-5"))
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"text":"Partial answer"`)
+	require.Equal(t, []string{service.PlatformOpenAI}, e.resolvedTargets)
+	require.Equal(t, []string{"gpt-6.1"}, e.upstream.models, "the Claude model went upstream as the group's mapped GPT model")
+	require.Contains(t, rec.Body.String(), `"model":"claude-opus-5"`, "the client sees the model it asked for")
+}
+
+// A pure openai group (the codex group) keeps today's behaviour: the same
+// mapping, no composite resolution involved.
+func TestXSciNativeFirst_OpenAIGroupUnchanged(t *testing.T) {
+	e := newOCEEnv()
+	e.group = oceNativeFirstGroup(service.PlatformOpenAI)
+	e.reply(oceReply{status: 200, body: oceSSE(oceCreated, oceText, oceCompleted)})
+
+	rec := e.do(t, strings.ReplaceAll(oceStreamBody, oceModel, "claude-opus-5"))
+
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Empty(t, e.resolvedTargets)
+	require.Equal(t, []string{"gpt-6.1"}, e.upstream.models)
 }

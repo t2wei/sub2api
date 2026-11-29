@@ -70,24 +70,27 @@ func TestSanitizeGroupMessagesDispatchFields_ClearsNonOpenAIPlatform(t *testing.
 	require.Equal(t, OpenAIMessagesDispatchModelConfig{}, group.MessagesDispatchModelConfig)
 }
 
-func TestSanitizeGroupMessagesDispatchFields_PreservesCompositeDispatchToggle(t *testing.T) {
+// [OXSCI] P198 T4: a composite group keeps its Messages dispatch mapping, the
+// mapping a Claude model takes when the group has no Claude accounts.
+func TestSanitizeGroupMessagesDispatchFields_PreservesCompositeDispatchConfig(t *testing.T) {
 	t.Parallel()
 
-	group := &Group{
-		Platform:              PlatformComposite,
-		AllowMessagesDispatch: true,
-		DefaultMappedModel:    "gpt-5.6-sol",
-		MessagesDispatchModelConfig: OpenAIMessagesDispatchModelConfig{
-			SonnetMappedModel: "gpt-5.3-codex",
-			ExactModelMappings: map[string]string{
-				"claude-fable-5": "gpt-5.6-sol",
-			},
+	config := OpenAIMessagesDispatchModelConfig{
+		SonnetMappedModel: "gpt-5.3-codex",
+		ExactModelMappings: map[string]string{
+			"claude-fable-5": "gpt-5.6-sol",
 		},
+	}
+	group := &Group{
+		Platform:                    PlatformComposite,
+		AllowMessagesDispatch:       true,
+		DefaultMappedModel:          "gpt-5.6-sol",
+		MessagesDispatchModelConfig: config,
 	}
 
 	sanitizeGroupMessagesDispatchFields(group)
 
 	require.True(t, group.AllowMessagesDispatch)
-	require.Empty(t, group.DefaultMappedModel)
-	require.Equal(t, OpenAIMessagesDispatchModelConfig{}, group.MessagesDispatchModelConfig)
+	require.Equal(t, "gpt-5.6-sol", group.DefaultMappedModel)
+	require.Equal(t, config, group.MessagesDispatchModelConfig)
 }

@@ -1,0 +1,172 @@
+package service
+
+// [OXSCI] P198 T4 (T2 Q3): composite groups route Claude models native first.
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+type xsciMembershipStub struct {
+	has   bool
+	err   error
+	calls int
+}
+
+func (m *xsciMembershipStub) lookup(_ context.Context, _ int64, platforms []string) (bool, error) {
+	m.calls++
+	return m.has, m.err
+}
+
+func xsciCompositeGroup(dispatch bool) *Group {
+	return &Group{
+		ID: 77, Platform: PlatformComposite, AllowMessagesDispatch: dispatch,
+		MessagesDispatchModelConfig: OpenAIMessagesDispatchModelConfig{OpusMappedModel: "gpt-6.1"},
+	}
+}
+
+func xsciResolver(m *xsciMembershipStub, routes ...CompositeModelRoute) *CompositeRouteResolver {
+	r := NewCompositeRouteResolver(xsciRouteRepo{routes: routes})
+	r.SetPlatformMembership(m.lookup)
+	return r
+}
+
+type xsciRouteRepo struct {
+	CompositeModelRouteRepository
+	routes []CompositeModelRoute
+}
+
+func (r xsciRouteRepo) ListByGroup(context.Context, int64, bool) ([]CompositeModelRoute, error) {
+	return r.routes, nil
+}
+
+func TestXSciNativeFirst_ClaudeAccountsKeepClaudeModelNative(t *testing.T) {
+	m := &xsciMembershipStub{has: true}
+	d, err := xsciResolver(m).XSciResolveForGroup(context.Background(), xsciCompositeGroup(true), "claude-opus-5", CompositeRouteEndpointMessages)
+	require.NoError(t, err)
+	require.True(t, d.Matched)
+	require.Equal(t, PlatformAnthropic, d.TargetPlatform)
+	require.Equal(t, CompositeRouteSourceDetector, d.Source)
+	require.Equal(t, "claude-opus-5", d.UpstreamModel, "no mapping while the group has Claude accounts")
+	require.Equal(t, 1, m.calls)
+}
+
+func TestXSciNativeFirst_NoClaudeAccountsMapsToGPT(t *testing.T) {
+	for _, endpoint := range []string{CompositeRouteEndpointMessages, CompositeRouteEndpointCountTokens} {
+		m := &xsciMembershipStub{has: false}
+		group := xsciCompositeGroup(true)
+		d, err := xsciResolver(m).XSciResolveForGroup(context.Background(), group, "claude-opus-5", endpoint)
+		require.NoError(t, err)
+		require.True(t, d.Matched)
+		require.Equal(t, PlatformOpenAI, d.TargetPlatform, endpoint)
+		require.Equal(t, CompositeRouteSourceMessagesDispatch, d.Source)
+		require.Equal(t, "claude-opus-5", d.UpstreamModel, "the OpenAI handler maps it with the group's dispatch mapping")
+		require.Equal(t, "gpt-6.1", group.ResolveMessagesDispatchModel(d.UpstreamModel))
+	}
+}
+
+func TestXSciNativeFirst_LeavesEverythingElseAlone(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name     string
+		group    *Group
+		model    string
+		endpoint string
+		routes   []CompositeModelRoute
+		err      error
+		want     string
+	}{
+		{name: "dispatch off", group: xsciCompositeGroup(false), model: "claude-opus-5", endpoint: CompositeRouteEndpointMessages, want: PlatformAnthropic},
+		{name: "GPT model", group: xsciCompositeGroup(true), model: "gpt-6.1", endpoint: CompositeRouteEndpointMessages, want: PlatformOpenAI},
+		{name: "Responses endpoint", group: xsciCompositeGroup(true), model: "claude-opus-5", endpoint: CompositeRouteEndpointResponses, want: PlatformAnthropic},
+		{name: "no mapping for the model", group: xsciCompositeGroup(true), model: "claude-3-x", endpoint: CompositeRouteEndpointMessages, want: PlatformAnthropic},
+		{name: "explicit route wins", group: xsciCompositeGroup(true), model: "claude-opus-5", endpoint: CompositeRouteEndpointMessages,
+			routes: []CompositeModelRoute{{ID: 1, GroupID: 77, PublicModel: "claude-opus-5", MatchType: CompositeRouteMatchExact, TargetPlatform: PlatformAnthropic, Endpoint: CompositeRouteEndpointAny, Enabled: true}},
+			want:   PlatformAnthropic},
+		{name: "membership lookup failed", group: xsciCompositeGroup(true), model: "claude-opus-5", endpoint: CompositeRouteEndpointMessages, err: errors.New("db down"), want: PlatformAnthropic},
+		{name: "not a composite group", group: &Group{ID: 77, Platform: PlatformOpenAI, AllowMessagesDispatch: true}, model: "claude-opus-5", endpoint: CompositeRouteEndpointMessages, want: PlatformAnthropic},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m := &xsciMembershipStub{has: false, err: tc.err}
+			d, err := xsciResolver(m, tc.routes...).XSciResolveForGroup(ctx, tc.group, tc.model, tc.endpoint)
+			require.NoError(t, err)
+			require.True(t, d.Matched)
+			require.Equal(t, tc.want, d.TargetPlatform)
+			require.NotEqual(t, CompositeRouteSourceMessagesDispatch, d.Source)
+		})
+	}
+}
+
+// xsciMembershipRepo serves the persistent candidate list (active and
+// switched on, any transient state) by platform.
+type xsciMembershipRepo struct {
+	AccountRepository
+	accounts []Account
+	calls    int
+}
+
+func (r *xsciMembershipRepo) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, _ bool) ([]Account, error) {
+	r.calls++
+	var out []Account
+	for _, a := range r.accounts {
+		if a.Status != StatusActive || !a.Schedulable {
+			continue
+		}
+		for _, p := range platforms {
+			if a.Platform == p {
+				out = append(out, a)
+			}
+		}
+	}
+	return out, nil
+}
+
+func TestXSciCompositeHasPlatformAccounts_IsMembershipNotAvailability(t *testing.T) {
+	future := time.Now().Add(time.Hour)
+	cases := []struct {
+		name     string
+		accounts []Account
+		want     bool
+	}{
+		{"an active Claude account", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true}}, true},
+		{"a rate-limited, overloaded Claude account still counts", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true, RateLimitResetAt: &future, OverloadUntil: &future, TempUnschedulableUntil: &future}}, true},
+		{"a Bedrock account counts", []Account{{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeBedrock, Status: StatusActive, Schedulable: true}}, true},
+		{"Antigravity in mixed scheduling counts", []Account{{ID: 1, Platform: PlatformAntigravity, Status: StatusActive, Schedulable: true, Extra: map[string]any{"mixed_scheduling": true}}}, true},
+		{"Antigravity alone does not", []Account{{ID: 1, Platform: PlatformAntigravity, Status: StatusActive, Schedulable: true}}, false},
+		{"only OpenAI accounts", []Account{{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true}}, false},
+		{"a Claude account switched off by hand", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: false}}, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &xsciMembershipRepo{accounts: tc.accounts}
+			svc := &GatewayService{accountRepo: repo}
+			has, err := svc.xsciCompositeHasPlatformAccounts(context.Background(), 77, xsciNativeClaudePlatforms)
+			require.NoError(t, err)
+			require.Equal(t, tc.want, has)
+		})
+	}
+}
+
+func TestXSciResolveCompositeRoute(t *testing.T) {
+	repo := &xsciMembershipRepo{accounts: []Account{{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true}}}
+	resolver := NewCompositeRouteResolver(nil)
+	svc := &GatewayService{accountRepo: repo, compositeResolver: resolver}
+	resolver.SetPlatformMembership(svc.xsciCompositeHasPlatformAccounts)
+
+	d, ok, err := svc.XSciResolveCompositeRoute(context.Background(), xsciCompositeGroup(true), "claude-opus-5", CompositeRouteEndpointMessages)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, PlatformOpenAI, d.TargetPlatform)
+
+	_, ok, _ = svc.XSciResolveCompositeRoute(context.Background(), &Group{ID: 1, Platform: PlatformAnthropic}, "claude-opus-5", CompositeRouteEndpointMessages)
+	require.False(t, ok, "only composite groups resolve routes")
+
+	d, _, err = svc.XSciResolveCompositeRoute(context.Background(), xsciCompositeGroup(true), "mystery-model", CompositeRouteEndpointMessages)
+	require.NoError(t, err)
+	require.False(t, d.Matched, "an unknown model resolves to no platform")
+}
