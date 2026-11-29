@@ -60,6 +60,12 @@ func TestOpenAIResponsesWebSocket_ModelRoutingSessionUpdateGuard(t *testing.T) {
 	})
 }
 
+// Duplicate model keys in a frame never reach the routing check: upstream's
+// duplicate-field rule (GHSA-p3r4-jcm3-2hph, v0.2.24) closes the connection on
+// any repeated field, equal values included, so a frame cannot route on one
+// model and run another.
+const wsDuplicateModelCloseReason = `declares field "model" more than once`
+
 func TestOpenAIResponsesWebSocket_ModelRoutingAmbiguity(t *testing.T) {
 	for _, mode := range []string{service.OpenAIWSIngressModePassthrough, service.OpenAIWSIngressModeDedicated} {
 		for _, first := range []bool{true, false} {
@@ -72,7 +78,7 @@ func TestOpenAIResponsesWebSocket_ModelRoutingAmbiguity(t *testing.T) {
 				ambiguous := `{"type":"response.create","model":"gpt-normal-routing-test","model":"gpt-restricted-routing-test","stream":false}`
 				params := openAIResponsesWSUsageLogCase{
 					firstPayload: valid, secondPayload: ambiguous, group: wsModelRoutingGroup(true), ingressMode: mode,
-					secondTurnCloseExpected: true, closeReason: openAIModelRoutingAmbiguousMessage,
+					secondTurnCloseExpected: true, closeReason: wsDuplicateModelCloseReason,
 				}
 				if first {
 					params.firstPayload = ambiguous
@@ -86,14 +92,15 @@ func TestOpenAIResponsesWebSocket_ModelRoutingAmbiguity(t *testing.T) {
 	}
 }
 
-func TestOpenAIResponsesWebSocket_ModelRoutingIdenticalDuplicatesContinue(t *testing.T) {
+func TestOpenAIResponsesWebSocket_ModelRoutingIdenticalDuplicatesClose(t *testing.T) {
 	for _, mode := range []string{service.OpenAIWSIngressModePassthrough, service.OpenAIWSIngressModeDedicated} {
 		t.Run(mode, func(t *testing.T) {
 			body := `{"type":"response.create","model":"gpt-normal-routing-test","model":"gpt-normal-routing-test","stream":false}`
 			got := runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
-				firstPayload: body, secondPayload: body, group: wsModelRoutingGroup(true), ingressMode: mode,
+				firstPayload: body, group: wsModelRoutingGroup(true), ingressMode: mode,
+				firstFrameCloseExpected: true, closeReason: wsDuplicateModelCloseReason,
 			})
-			require.Len(t, got.upstreamPayloads, 2)
+			require.Empty(t, got.upstreamPayloads)
 		})
 	}
 }

@@ -421,6 +421,12 @@ var ceContract = []ceRow{
 		ceDrive{req: ceRequest{empty: true}, want: ceWant{status: 400, form: ceFormJSON}}),
 	withDrives(ceAuthRow("E-REQ-BODY-INVALID", 400, "invalid_request_error", "request_body_invalid", "Failed to parse request body"),
 		ceDrive{req: ceRequest{body: `{"model":`}, want: ceWant{status: 400, form: ceFormJSON}}),
+	withDrives(ceAuthRow("E-REQ-BODY-DUPLICATE-FIELD", 400, "invalid_request_error", "request_body_invalid", `Request body declares field "{field}" more than once`),
+		ceDrive{req: ceRequest{body: `{"model":"` + ceModel + `","model":"` + ceModel + `","max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hello"}]}`},
+			want: ceWant{status: 400, form: ceFormJSON, message: `Request body declares field "model" more than once`},
+			check: func(t *testing.T, e *ceEnv, _ *httptest.ResponseRecorder) {
+				require.Zero(t, e.upstream.calls, "rejected before any upstream call")
+			}}),
 	withDrives(ceAuthRow("E-REQ-MODEL-MISSING", 400, "invalid_request_error", "model_required", "model is required"),
 		ceDrive{req: ceRequest{body: `{"max_tokens":32,"stream":true,"messages":[{"role":"user","content":"hello"}]}`}, want: ceWant{status: 400, form: ceFormJSON}}),
 	withDrives(ceAuthRow("E-REQ-MODEL-RULE", 400, "invalid_request_error", "model_parameters_unsupported", "{model rule}"),
