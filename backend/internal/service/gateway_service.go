@@ -985,6 +985,7 @@ func NewGatewayService(
 	}
 	if compositeResolver != nil {
 		compositeResolver.SetModelOwnershipResolver(svc.resolveCompositeModelOwnership)
+		compositeResolver.SetPlatformMembership(svc.xsciCompositeHasPlatformAccounts) // [OXSCI] P198 T4
 	}
 	svc.userGroupRateResolver = newUserGroupRateResolver(
 		userGroupRateRepo,

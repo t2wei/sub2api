@@ -600,8 +600,11 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 		routePath := c.FullPath()
 		model := requestmodel.FromBodyForRoute(routePath, c.GetHeader("Content-Type"), body)
 		if model != "" {
-			decision, err := resolver.Resolve(c.Request.Context(), apiKey.Group.ID, model, compositeRouteEndpointForPath(c.Request.URL.Path))
+			decision, err := resolver.XSciResolveForGroup(c.Request.Context(), apiKey.Group, model, compositeRouteEndpointForPath(c.Request.URL.Path)) // [OXSCI] P198 T4: native first
 			if err != nil {
+				if handler.XSciAbortWithGatewayError(c, http.StatusInternalServerError, "api_error", "Failed to resolve composite model route") { // [OXSCI] P198 T4
+					return
+				}
 				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"type": "server_error", "message": "Failed to resolve composite model route"}})
 				c.Abort()
 				return
@@ -611,6 +614,9 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 			// OAuth 凭据被送进不匹配的协议管线（如 ChatGPT token 发往 Anthropic）。
 			if decision.OAuthAmbiguous() {
 				service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
+				if handler.XSciAbortWithGatewayError(c, http.StatusBadRequest, "invalid_request_error", decision.AmbiguousMessage()) { // [OXSCI] P198 T4
+					return
+				}
 				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{"type": "invalid_request_error", "message": decision.AmbiguousMessage()}})
 				return
 			}
