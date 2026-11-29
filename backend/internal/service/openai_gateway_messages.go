@@ -98,7 +98,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	// 2. Model mapping
 	billingModel := resolveOpenAIForwardModel(account, normalizedModel, defaultMappedModel)
 	upstreamModel := normalizeOpenAIModelForUpstream(account, billingModel)
-	if err := validateGPT61RawEffort(body, upstreamModel); err != nil {
+	// [OXSCI] P198 T9: a Claude model sent to GPT by the dispatch mapping gets
+	// the effort adapted below instead of a 400 (xsci_openai_dispatch_effort.go).
+	dispatchMappedClaude := xsciDispatchMappedClaudeModel(account, normalizedModel, defaultMappedModel)
+	if err := validateGPT61RawEffort(body, upstreamModel); err != nil && !dispatchMappedClaude {
 		if !xsciWriteOpenAIRequestRule(c, err) { // [OXSCI] P198 T4
 			writeAnthropicError(c, http.StatusBadRequest, "invalid_request_error", err.Error())
 		}
@@ -182,6 +185,9 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	responsesReq.Model = upstreamModel
 	if responsesReq.Reasoning != nil {
 		responsesReq.Reasoning.Effort = openAICompatAnthropicReasoningEffort(&anthropicReq, upstreamModel, responsesReq.Reasoning.Effort)
+		if dispatchMappedClaude { // [OXSCI] P198 T9
+			responsesReq.Reasoning.Effort = xsciRaiseRejectedReasoningEffort(upstreamModel, responsesReq.Reasoning.Effort)
+		}
 	}
 	if previousResponseID != "" {
 		responsesReq.PreviousResponseID = previousResponseID
