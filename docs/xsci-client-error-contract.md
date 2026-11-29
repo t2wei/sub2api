@@ -3,7 +3,9 @@
 Every error sub2api returns to a client on `POST /v1/messages` and
 `POST /v1/messages/count_tokens` (groups on the `anthropic` platform: Anthropic
 OAuth / setup-token / API-key accounts and Bedrock accounts), as the client sees
-it on the wire. It is written for callers that classify these errors (e.g. the
+it on the wire; and, in §10, every error and decline on `POST /v1/messages` of
+a group on the `openai` platform, where sub2api translates the Messages request
+to OpenAI Responses (P198 T4). It is written for callers that classify these errors (e.g. the
 oma-core runtime adapter calling token.xsci.ai through the Claude Agent SDK /
 Claude Code CLI) and states sub2api facts only: what happened, whether the same
 request can succeed, whether waiting helps. What a caller does about each row is
@@ -17,7 +19,9 @@ row table differ in any cell. See §8 before changing either.
 Build: `oxsci-custom-v3` after 5a05227e7 (upstream v0.2.23 + OxSci commits):
 P160 T9 rework, and `model_unsupported` for a model the group did not serve in
 the last 7 days (P160 Q6). Upstream v0.2.26 sync (P198 T3): adds
-`E-REQ-BODY-DUPLICATE-FIELD`; every other row unchanged.
+`E-REQ-BODY-DUPLICATE-FIELD`; every other row unchanged. P198 T4: §10, the
+OpenAI-platform groups' `/v1/messages` (the Messages translation), with its
+own table and a refusal answer for OpenAI's policy blocks; §2 unchanged.
 
 ## 1. How an error looks on the wire
 
@@ -283,7 +287,10 @@ for 2026-11-12 15:54Z – 11-19 15:54Z under the build before this contract
 - `GET /v1/sub2api/availability?model=…` answers `{"available":false,"code":…}`
   with the code a request would get now: `no_available_accounts` (with
   `retry_after_s` when known) or `model_unsupported`. The probe sends nothing
-  upstream; it reads the "model not found" answers accounts already gave.
+  upstream; it reads the "model not found" answers accounts already gave. On an
+  OpenAI-platform group it answers the same way (§10.4).
+- On an OpenAI-platform group a decline is not an error: it is HTTP 200 with
+  `stop_reason: "refusal"`, exactly as Claude declines (§10).
 
 | Codes | Meaning | What helps |
 |---|---|---|
@@ -333,10 +340,8 @@ can add or change rows; check §7.
 
 ## 7. Not covered
 
-- `POST /v1/responses`, `POST /v1/chat/completions`, and `/v1/messages` on an
-  OpenAI-platform group (routed to the OpenAI gateway): their own error bodies
-  and stream events. (On an OpenAI-platform group, `/v1/messages` errors from
-  the API-key middleware and the group gate do follow §1.)
+- `POST /v1/responses`, `POST /v1/chat/completions`: their own error bodies
+  and stream events. `/v1/messages` on an OpenAI-platform group is §10.
 - `/antigravity/v1/messages`, Gemini (`/v1beta/…`): their own forwarders.
 - `GET /v1/models`, `/v1/usage`, `/v1/sub2api/*` (except the availability
   `code` in §4): not model calls.
@@ -378,13 +383,20 @@ commit or an upstream sync — must update, in the same commit:
    (the row and its drives);
 3. §2 and §3 of this document (same ids, same order, same cells).
 
-`go test -tags unit ./internal/handler/ -run 'TestXSciClientErrorContract|TestXSciAvailability'`
+For the OpenAI-platform groups (§10) the same holds for `ceOpenAIContract` in
+`backend/internal/handler/xsci_openai_client_error_contract_test.go` and
+§10.2 / §10.3; their shaping is `service/xsci_openai_client_errors.go`,
+`service/xsci_openai_policy_refusal.go` and
+`handler/xsci_openai_client_errors.go`.
+
+`go test -tags unit ./internal/handler/ -run 'TestXSciClientErrorContract|TestXSciAvailability|TestXSciOpenAI'`
 runs the checks: `TestXSciClientErrorContract` drives every row (and checks the
 §1 rules on each: (a) rows carry no code, (b) rows always do and use the
 standard type of their status), `TestXSciClientErrorContractMatchesDoc`
 compares this document with `ceContract`, `TestXSciAvailabilityAgreesWithContract`
-checks the availability probe. A sub2api sync (upstream rebase) is not done
-until they pass. Tell the consumers (P175 / oma-core) about any row that
+checks the availability probe; `TestXSciOpenAIClientErrorContract` and
+`TestXSciOpenAIClientErrorContractMatchesDoc` do the same for §10. A sub2api
+sync (upstream rebase) is not done until they pass. Tell the consumers (P175 / oma-core) about any row that
 changed.
 
 ## 9. How the test drives the rows
@@ -416,3 +428,136 @@ unit test cannot set cheaply:
   a ping.
 - `E-AUTH-TOO-MANY-INVALID`: invalid keys are sent until the limiter blocks,
   with the threshold lowered to 10.
+
+## 10. OpenAI-platform groups: `/v1/messages` through the Messages translation
+
+A group on the `openai` platform with "Messages dispatch" on
+(`allow_messages_dispatch`) takes `POST /v1/messages`: sub2api translates the
+request to OpenAI Responses, sends it to an OpenAI account of the group (an API
+key, or a ChatGPT seat through Codex OAuth) and translates the answer back
+(`OpenAIGatewayHandler.Messages`, `OpenAIGatewayService.ForwardAsAnthropic`).
+A Claude client (the Claude CLI under oma-core) sees the same contract as on an
+Anthropic group: §1 holds, every gateway answer carries a code from §4, and a
+decline is Claude's refusal. Composite groups and accounts routed to Chat
+Completions or a native Anthropic endpoint are not covered (§10.5).
+
+### 10.1 How it differs from §2
+
+**Refusals (`Class` r).** OpenAI declines a request three ways; each is
+answered the way Claude declines, HTTP 200 and a normal message that ends with
+`stop_reason: "refusal"` and `stop_details`:
+
+```json
+{"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":
+ {"type":"refusal","category":"bio","explanation":"This content was flagged for possible biological risk. …"}},
+ "usage":{…}}
+```
+
+- a policy block (`E-OAI-POLICY-REFUSAL`): an `error` / `response.failed`
+  event or an HTTP error whose code is `<topic>_policy` (`bio_policy`,
+  `cyber_policy`, …), `content_policy_violation`, or `invalid_prompt` naming
+  safety; also an event without a code that has OpenAI's classifier wording
+  ("flagged for possible … risk"). `category` is the topic of `<topic>_policy`
+  (`bio`, `cyber`, …; null otherwise), `explanation` the upstream's text;
+- a refusal content part in the answer, or an answer that ended incomplete
+  with `incomplete_details.reason` `content_filter` (`E-OAI-REFUSAL`):
+  `category` null, `explanation` the refusal text (null for content_filter).
+
+What the upstream produced before it declined stays in the message (a text
+block, thinking); the refusal text is never a text block. A model that says in
+its text that it will not help is not a refusal, as with Claude. Stream form
+`refusal stream`: a `"stream": true` request gets `message_start` (sent first
+when the block came before any output), the open block closed, `message_delta`
+as above and `message_stop`; a `"stream": false` request gets the message JSON
+with `stop_reason` and `stop_details`. `Body` `refusal` means that message.
+
+**Classes and bodies.** OpenAI's error bodies are not Anthropic errors, so the
+upstream's own answer (a) is always `upstream, enveloped` (the upstream's
+message in the standard envelope, no code, the upstream's `x-request-id` as
+`request_id`); `HTTP` `= event` is the semantic status of an in-stream event
+(400 for an invalid request or an overflowing context window, 403, 429, 529
+for capacity shedding, otherwise 502). Stream form `JSON; frame after output`:
+JSON with that status before any output reached the client, one `event: error`
+frame (`error.type` of that status) after.
+
+**§2 rows that apply unchanged.** The API-key middleware, the group gates, the
+body checks and the slot / billing logic are the same code or reach the same
+writers: `E-AUTH-*`, `E-BILLING-*`, `E-GROUP-UNASSIGNED`,
+`E-GROUP-MODEL-NOT-ALLOWED`, `E-REQ-BODY-*`, `E-REQ-MODEL-MISSING`,
+`E-LIMIT-*`, `E-POOL-MODEL-UNSUPPORTED` and `E-CLIENT-GONE` answer as in §2.
+The test drives `E-REQ-BODY-EMPTY`, `E-REQ-BODY-INVALID`, `E-REQ-MODEL-MISSING`,
+`E-LIMIT-SLOT-ERROR` and `E-POOL-MODEL-UNSUPPORTED` through this path. Not on
+this path: `E-POOL-EXHAUSTED` (its counterpart `E-OAI-POOL-EXHAUSTED` has the
+same code, another text), `E-REQ-MODEL-RULE` (`E-OAI-REQ-MODEL-RULE`), `E-UP-*`,
+`E-STREAM-*` (the `E-OAI-UP-*` / `E-OAI-STREAM-*` rows), `E-CT-*`.
+
+### 10.2 Contract table (OpenAI-platform groups)
+
+| ID | Class | HTTP | Body | error.type | error.code | message | Stream form | Retry-After |
+|---|---|---|---|---|---|---|---|---|
+| E-OAI-POLICY-REFUSAL | r | 200 | refusal | — | — | (upstream text) | refusal stream | no |
+| E-OAI-REFUSAL | r | 200 | refusal | — | — | (refusal text) | refusal stream | no |
+| E-OAI-DISPATCH-OFF | b | 403 | envelope | `permission_error` | `gateway_error` | `This group does not allow /v1/messages dispatch` | JSON | no |
+| E-OAI-MODEL-RETIRED | b | 404 | envelope | `not_found_error` | `model_unsupported` | `Model "{model}" targets GPT-5.5, which retired from Codex with ChatGPT sign-in on October 14, 2026. Select an available replacement such as GPT-6.1 Sol or GPT-6 Luna, or configure an API-key upstream that supports GPT-5.5.` | JSON; frame after ping | no |
+| E-OAI-REQ-MODEL-RULE | b | 400 | envelope | `invalid_request_error` | `model_parameters_unsupported` | `{model rule}` | JSON | no |
+| E-OAI-POOL-EXHAUSTED | b | 503 | envelope | `api_error` | `no_available_accounts` | `Service temporarily unavailable` | JSON; frame after ping | when known |
+| E-OAI-UP-4XX | a | = upstream | upstream, enveloped | (type of the status) | — | (upstream text) | JSON; frame after ping | no |
+| E-OAI-UP-ACCOUNT | b | 502 | envelope | `api_error` | `upstream_account_error` | `Upstream account unavailable, please contact administrator` | JSON; frame after ping | no |
+| E-OAI-UP-429 | b | 429 | envelope | `rate_limit_error` | `upstream_rate_limited` | `Upstream rate limit exceeded, please retry later` | JSON; frame after ping | when known |
+| E-OAI-UP-529 | b | 529 | envelope | `overloaded_error` | `upstream_overloaded` | `Upstream service overloaded, please retry later` | JSON; frame after ping | no |
+| E-OAI-UP-5XX | b | 502 | envelope | `api_error` | `upstream_unavailable` | `Upstream service temporarily unavailable` | JSON; frame after ping | no |
+| E-OAI-UP-REQUEST-FAILED | b | 502 | envelope | `api_error` | `upstream_request_failed` | `Upstream request failed` | JSON; frame after ping | no |
+| E-OAI-PASSTHROUGH-RULE | b | = rule | envelope | (type of the status) | `error_passthrough_rule` | (rule message) | JSON; frame after ping | no |
+| E-OAI-STREAM-UPSTREAM-ERROR | a | = event | upstream, enveloped | (type of the status) | — | (upstream text) | JSON; frame after output | no |
+| E-OAI-STREAM-INCOMPLETE | b | 200 | envelope | `api_error` | `upstream_stream_incomplete` | `Upstream stream ended unexpectedly` | frame | no |
+
+### 10.3 What each row means
+
+| ID | When it happens | Same request can succeed? | Waiting helps? | Notes | For consumers (P175 / oma-core) |
+|---|---|---|---|---|---|
+| E-OAI-POLICY-REFUSAL | An OpenAI policy block (§10.1), before output, after output started, or as the HTTP answer; streamed or not. | no — every account gives the same answer | no | No failover, no account cooldown, no account health failure (until P198 T4 a block without `cyber_policy` failed over on every seat and ended `502 Upstream service temporarily unavailable`, P193 T17). `cyber_policy` keeps upstream sub2api's governance (risk-control log, tokens=0 usage row, optional session block); any other code is a request-scoped row in the ops error log (code = the upstream's). | A refusal: `stop_reason` `refusal`, as from Claude. The Claude CLI ends the turn with its Usage Policy sentence and `stop_reason` refusal on the result frame: oma-core's existing criterion routes it as `refused` (fallback). Nothing new to match. |
+| E-OAI-REFUSAL | The model declined: a refusal content part, or the answer ended incomplete for `content_filter`. | no | no | Was `end_turn` with the refusal text dropped until P198 T4. | As `E-OAI-POLICY-REFUSAL`. |
+| E-OAI-DISPATCH-OFF | The group has "Messages dispatch" off. | no | no | Group configuration. | An admin (403: oma-core reads the status). |
+| E-OAI-MODEL-RETIRED | A ChatGPT-seat group and a model that maps to GPT-5.5: upstream sub2api v0.2.26 treats GPT-5.5 as retired from ChatGPT sign-in. | no | no | Same code as `E-POOL-MODEL-UNSUPPORTED`, upstream's own text. An API-key account still serves GPT-5.5. | Another model (404: `model_unusable`). |
+| E-OAI-REQ-MODEL-RULE | The translation rejects the request before sending because the model does not take its parameters: GPT-6.2 Sol / Astra, GPT-6.1 Sol / Terra with reasoning effort `none` or `minimal` (e.g. `thinking.type: disabled`). | no | no | `{model rule}` like `gpt-6.2-sol does not support reasoning effort "minimal"; use low, medium, high, xhigh or max`. | The code is `model_parameters_unsupported`; the Claude CLI hands over only the message, which oma-core's message table does not know, so oma-core classifies it by status (400: the task fails). |
+| E-OAI-POOL-EXHAUSTED | No account of the group can take the model now: rate-limited, overloaded, temporarily unschedulable, a per-model limit, a ChatGPT seat paused on its 5 h / 7 d usage window, or none schedulable. | yes, later | yes | Same code as `E-POOL-EXHAUSTED`; the text is the OpenAI handler's own. Retry-After = the first account back (§10.4). | As `E-POOL-EXHAUSTED`: oma-core matches no message here and reads the 503 as capacity on the model's accounts — the same route. |
+| E-OAI-UP-4XX | The OpenAI account answered a 4xx for the request (invalid parameter, unknown model on that upstream, …) and it is not failed over. | no | no | Also a non-failover 401 / 402 / 403 would be `E-OAI-UP-ACCOUNT`. | As `E-UP-400` / `E-UP-4XX`. |
+| E-OAI-UP-ACCOUNT | Failover ran out on answers about the accounts (401, a credential 403, 402, a deactivated workspace), or such an answer was not failed over. | no | an admin has to act | Never 401 / 403 to the client. `error.upstream` without message. | As `E-UP-ACCOUNT`. |
+| E-OAI-UP-429 | Every tried account answered 429, or a rate-limit event before output (a seat's 5 h / 7 d window included). | yes, later | yes | Accounts are cooled to their window reset. Retry-After = the first account back (§10.4). | As `E-UP-429`. |
+| E-OAI-UP-529 | Every tried account shed load (`server_is_overloaded` / `slow_down`, retried on the same account first). | yes, later | yes | Was `503` until P198 T4. | As `E-UP-529`. |
+| E-OAI-UP-5XX | Every tried account answered 5xx, the connection failed, or a stream failed before output and was failed over; also a `"stream": false` request whose upstream stream broke, went idle or ended without its terminal event. | yes | maybe | | As `E-UP-5XX`. |
+| E-OAI-UP-REQUEST-FAILED | A local failure before or while forwarding (no credential, request build), or failover ran out on an answer without its own row. | maybe | maybe | | As `E-UP-REQUEST-FAILED`. |
+| E-OAI-PASSTHROUGH-RULE | An admin error-passthrough rule for the `openai` platform matched the upstream answer (prod has none: rule 1 is `anthropic` only). | per rule | — | | As `E-UP-PASSTHROUGH-RULE`. |
+| E-OAI-STREAM-UPSTREAM-ERROR | An `error` / `response.failed` event that is not failed over: after output started, or before output when switching accounts cannot help (the context window overflowed, an invalid request). | depends on the status | — | Was always `502 api_error` until P198 T4, so an overflowing context window read as transient. | By status: 400 → the request is wrong; 429 / 529 → capacity; 502 → transient. |
+| E-OAI-STREAM-INCOMPLETE | After translated output started, the upstream stream broke, went idle (`gateway.stream_data_interval_timeout`) or ended without its terminal event. | yes | — | One frame (until P198 T4 the stream just stopped). | As `E-STREAM-INCOMPLETE`. |
+
+### 10.4 Availability
+
+`GET /v1/sub2api/availability?model=…` with a key of an OpenAI-platform group
+with Messages dispatch on answers like §4: the model is routed as a
+`/v1/messages` request routes it (the group's Messages dispatch mapping, else
+the channel mapping) and the accounts are filtered as for count_tokens (no
+slot, nothing upstream). `available: true`; or `no_available_accounts` with
+`retry_after_s` = when the first account that serves the model comes back —
+its rate limit, overload, temporary unschedulability or per-model limit ends,
+or, for a ChatGPT seat paused on its 5 h / 7 d usage window, that window
+resets — omitted when no account comes back by itself; or `model_unsupported`
+when no account of the group is configured for the model (GPT-5.5 on seats
+included). Concurrency in use does not make the pool unavailable (a request
+waits for a slot), as on Anthropic groups. A group with Messages dispatch off
+answers 404, as before. The `E-POOL-EXHAUSTED` answer carries the same
+estimate as Retry-After.
+
+### 10.5 Not covered (OpenAI-platform groups)
+
+- Composite groups (P198 T2 Q3), Grok and the multi-protocol API-key
+  providers; accounts the translation routes to Chat Completions or to a native
+  Anthropic endpoint; `/v1/messages/count_tokens` (its own bridge).
+- Off for OxSci's OpenAI groups, each with its own answer through the envelope
+  (code `gateway_error` unless §4 names it) when turned on: the cyber session
+  block (403), content moderation / security audit, the reasoning-effort and
+  fast policies (403), group profit control, custom error codes on an account
+  (`Upstream gateway error` → `upstream_request_failed`), web search emulation.
+- `"stream": false` requests get nothing until the upstream finishes (no
+  keepalive; a long reasoning can meet an idle timeout in front of sub2api,
+  P198 T3 e).

@@ -174,7 +174,20 @@ type AnthropicResponse struct {
 	Model        string                  `json:"model"`
 	StopReason   *string                 `json:"stop_reason"`
 	StopSequence *string                 `json:"stop_sequence,omitempty"`
-	Usage        AnthropicUsage          `json:"usage"`
+	// StopDetails accompanies stop_reason "refusal" (Anthropic's structured
+	// refusal details); absent otherwise.
+	StopDetails *AnthropicStopDetails `json:"stop_details,omitempty"`
+	Usage       AnthropicUsage        `json:"usage"`
+}
+
+// AnthropicStopDetails is the stop_details object of a refusal, as Claude
+// sends it: {"type":"refusal","category":"cyber","explanation":"…"}. Category
+// is an open string (Claude: "cyber", "bio", …) and explanation is prose for
+// display; both are null when unknown.
+type AnthropicStopDetails struct {
+	Type        string  `json:"type"`
+	Category    *string `json:"category"`
+	Explanation *string `json:"explanation"`
 }
 
 // AnthropicStopReasonPtr returns a non-nil pointer to s for final stop reasons.
@@ -355,8 +368,9 @@ type AnthropicDelta struct {
 	Citation json.RawMessage `json:"citation,omitempty"`
 
 	// message_delta fields
-	StopReason   string  `json:"stop_reason,omitempty"`
-	StopSequence *string `json:"stop_sequence,omitempty"`
+	StopReason   string                `json:"stop_reason,omitempty"`
+	StopSequence *string               `json:"stop_sequence,omitempty"`
+	StopDetails  *AnthropicStopDetails `json:"stop_details,omitempty"`
 }
 
 // ---------------------------------------------------------------------------
@@ -845,6 +859,10 @@ type ResponsesStreamEvent struct {
 	// error event fields
 	Code  string `json:"code,omitempty"`
 	Param string `json:"param,omitempty"`
+
+	// response.refusal.done carries the whole refusal text here
+	// (response.refusal.delta uses Delta).
+	Refusal string `json:"refusal,omitempty"`
 
 	// SequenceNumber orders streamed events. Strict Responses clients (Grok Build,
 	// Codex CLI) declare it required and abort with `missing field 'sequence_number'`
