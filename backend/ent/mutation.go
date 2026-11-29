@@ -19721,6 +19721,7 @@ type CompositeModelRouteMutation struct {
 	priority        *int
 	addpriority     *int
 	enabled         *bool
+	fallback        *bool
 	notes           *string
 	clearedFields   map[string]struct{}
 	group           *int64
@@ -20257,6 +20258,42 @@ func (m *CompositeModelRouteMutation) ResetEnabled() {
 	m.enabled = nil
 }
 
+// SetFallback sets the "fallback" field.
+func (m *CompositeModelRouteMutation) SetFallback(b bool) {
+	m.fallback = &b
+}
+
+// Fallback returns the value of the "fallback" field in the mutation.
+func (m *CompositeModelRouteMutation) Fallback() (r bool, exists bool) {
+	v := m.fallback
+	if v == nil {
+		return
+	}
+	return *v, true
+}
+
+// OldFallback returns the old "fallback" field's value of the CompositeModelRoute entity.
+// If the CompositeModelRoute object wasn't provided to the builder, the object is fetched from the database.
+// An error is returned if the mutation operation is not UpdateOne, or the database query fails.
+func (m *CompositeModelRouteMutation) OldFallback(ctx context.Context) (v bool, err error) {
+	if !m.op.Is(OpUpdateOne) {
+		return v, errors.New("OldFallback is only allowed on UpdateOne operations")
+	}
+	if m.id == nil || m.oldValue == nil {
+		return v, errors.New("OldFallback requires an ID field in the mutation")
+	}
+	oldValue, err := m.oldValue(ctx)
+	if err != nil {
+		return v, fmt.Errorf("querying old value for OldFallback: %w", err)
+	}
+	return oldValue.Fallback, nil
+}
+
+// ResetFallback resets all changes to the "fallback" field.
+func (m *CompositeModelRouteMutation) ResetFallback() {
+	m.fallback = nil
+}
+
 // SetNotes sets the "notes" field.
 func (m *CompositeModelRouteMutation) SetNotes(s string) {
 	m.notes = &s
@@ -20367,7 +20404,7 @@ func (m *CompositeModelRouteMutation) Type() string {
 // order to get all numeric fields that were incremented/decremented, call
 // AddedFields().
 func (m *CompositeModelRouteMutation) Fields() []string {
-	fields := make([]string, 0, 12)
+	fields := make([]string, 0, 13)
 	if m.created_at != nil {
 		fields = append(fields, compositemodelroute.FieldCreatedAt)
 	}
@@ -20400,6 +20437,9 @@ func (m *CompositeModelRouteMutation) Fields() []string {
 	}
 	if m.enabled != nil {
 		fields = append(fields, compositemodelroute.FieldEnabled)
+	}
+	if m.fallback != nil {
+		fields = append(fields, compositemodelroute.FieldFallback)
 	}
 	if m.notes != nil {
 		fields = append(fields, compositemodelroute.FieldNotes)
@@ -20434,6 +20474,8 @@ func (m *CompositeModelRouteMutation) Field(name string) (ent.Value, bool) {
 		return m.Priority()
 	case compositemodelroute.FieldEnabled:
 		return m.Enabled()
+	case compositemodelroute.FieldFallback:
+		return m.Fallback()
 	case compositemodelroute.FieldNotes:
 		return m.Notes()
 	}
@@ -20467,6 +20509,8 @@ func (m *CompositeModelRouteMutation) OldField(ctx context.Context, name string)
 		return m.OldPriority(ctx)
 	case compositemodelroute.FieldEnabled:
 		return m.OldEnabled(ctx)
+	case compositemodelroute.FieldFallback:
+		return m.OldFallback(ctx)
 	case compositemodelroute.FieldNotes:
 		return m.OldNotes(ctx)
 	}
@@ -20554,6 +20598,13 @@ func (m *CompositeModelRouteMutation) SetField(name string, value ent.Value) err
 			return fmt.Errorf("unexpected type %T for field %s", value, name)
 		}
 		m.SetEnabled(v)
+		return nil
+	case compositemodelroute.FieldFallback:
+		v, ok := value.(bool)
+		if !ok {
+			return fmt.Errorf("unexpected type %T for field %s", value, name)
+		}
+		m.SetFallback(v)
 		return nil
 	case compositemodelroute.FieldNotes:
 		v, ok := value.(string)
@@ -20673,6 +20724,9 @@ func (m *CompositeModelRouteMutation) ResetField(name string) error {
 		return nil
 	case compositemodelroute.FieldEnabled:
 		m.ResetEnabled()
+		return nil
+	case compositemodelroute.FieldFallback:
+		m.ResetFallback()
 		return nil
 	case compositemodelroute.FieldNotes:
 		m.ResetNotes()

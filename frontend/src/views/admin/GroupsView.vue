@@ -3880,6 +3880,13 @@
                           compositeRouteMatchLabel(route.match_type)
                         }}</span>
                         <span
+                          v-if="route.fallback"
+                          class="badge badge-warning"
+                          :title="t('admin.groups.compositeRoutes.fallbackHint')"
+                        >
+                          {{ t("admin.groups.compositeRoutes.fallback") }}
+                        </span>
+                        <span
                           v-if="!route.enabled"
                           class="badge badge-danger"
                         >
@@ -4034,6 +4041,20 @@
                 rows="2"
                 class="input"
               ></textarea>
+            </div>
+
+            <div>
+              <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                <input
+                  v-model="compositeRouteForm.fallback"
+                  type="checkbox"
+                  class="h-4 w-4 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-700"
+                />
+                {{ t("admin.groups.compositeRoutes.fallback") }}
+              </label>
+              <p class="input-hint">
+                {{ t("admin.groups.compositeRoutes.fallbackHint") }}
+              </p>
             </div>
 
             <div class="flex items-center justify-between gap-3">
@@ -4772,6 +4793,7 @@ type CompositeRouteFormState = {
   endpoint: CompositeRouteEndpoint;
   priority: number;
   enabled: boolean;
+  fallback: boolean;
   notes: string;
 };
 
@@ -4793,6 +4815,7 @@ const compositeRouteForm = reactive<CompositeRouteFormState>({
   endpoint: "any",
   priority: 100,
   enabled: true,
+  fallback: false,
   notes: "",
 });
 const createMessagesDispatchDefaults = createDefaultMessagesDispatchFormState();
@@ -6432,6 +6455,7 @@ const resetCompositeRouteForm = () => {
   compositeRouteForm.endpoint = "any";
   compositeRouteForm.priority = 100;
   compositeRouteForm.enabled = true;
+  compositeRouteForm.fallback = false;
   compositeRouteForm.notes = "";
 };
 
@@ -6443,6 +6467,7 @@ const toCompositeRouteInput = (): CompositeModelRouteInput => ({
   endpoint: compositeRouteForm.endpoint,
   priority: Number(compositeRouteForm.priority) || 100,
   enabled: compositeRouteForm.enabled,
+  fallback: compositeRouteForm.fallback,
   notes: compositeRouteForm.notes.trim(),
 });
 
@@ -6496,6 +6521,7 @@ const editCompositeRoute = (route: CompositeModelRoute) => {
   compositeRouteForm.endpoint = route.endpoint;
   compositeRouteForm.priority = route.priority || 100;
   compositeRouteForm.enabled = route.enabled;
+  compositeRouteForm.fallback = route.fallback === true;
   compositeRouteForm.notes = route.notes || "";
 };
 

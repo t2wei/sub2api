@@ -1196,6 +1196,8 @@ export default {
         upstreamModelHint: '留空表示透传原始请求模型：前缀匹配下每个命中模型各自原样转发（如 deepseek-v4-flash、deepseek-v4-pro 分别转发）；填写则所有命中请求都固定转发该模型。',
         notes: '备注',
         enabled: '启用',
+        fallback: '兜底',
+        fallbackHint: '只在本组没有该模型自家平台的账号时生效（如 gpt-* 模型而组里没有 OpenAI 账号）；有就留在自家账号上。出错或停用的账号也算有。',
         preview: '预览',
         matched: '已匹配',
         notMatched: '未匹配',

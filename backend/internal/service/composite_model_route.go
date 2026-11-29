@@ -58,6 +58,7 @@ type CompositeModelRoute struct {
 	Endpoint       string    `json:"endpoint"`
 	Priority       int       `json:"priority"`
 	Enabled        bool      `json:"enabled"`
+	Fallback       bool      `json:"fallback"` // [OXSCI] P198 T8: applies only while the group has no account of the model's own platform
 	Notes          string    `json:"notes"`
 	CreatedAt      time.Time `json:"created_at"`
 	UpdatedAt      time.Time `json:"updated_at"`
@@ -88,6 +89,7 @@ type CompositeRouteInput struct {
 	Endpoint       string
 	Priority       int
 	Enabled        bool
+	Fallback       bool // [OXSCI] P198 T8
 	Notes          string
 }
 

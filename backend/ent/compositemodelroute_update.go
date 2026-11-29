@@ -174,6 +174,20 @@ func (_u *CompositeModelRouteUpdate) SetNillableEnabled(v *bool) *CompositeModel
 	return _u
 }
 
+// SetFallback sets the "fallback" field.
+func (_u *CompositeModelRouteUpdate) SetFallback(v bool) *CompositeModelRouteUpdate {
+	_u.mutation.SetFallback(v)
+	return _u
+}
+
+// SetNillableFallback sets the "fallback" field if the given value is not nil.
+func (_u *CompositeModelRouteUpdate) SetNillableFallback(v *bool) *CompositeModelRouteUpdate {
+	if v != nil {
+		_u.SetFallback(*v)
+	}
+	return _u
+}
+
 // SetNotes sets the "notes" field.
 func (_u *CompositeModelRouteUpdate) SetNotes(v string) *CompositeModelRouteUpdate {
 	_u.mutation.SetNotes(v)
@@ -329,6 +343,9 @@ func (_u *CompositeModelRouteUpdate) sqlSave(ctx context.Context) (_node int, er
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(compositemodelroute.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Fallback(); ok {
+		_spec.SetField(compositemodelroute.FieldFallback, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.Notes(); ok {
 		_spec.SetField(compositemodelroute.FieldNotes, field.TypeString, value)
@@ -530,6 +547,20 @@ func (_u *CompositeModelRouteUpdateOne) SetNillableEnabled(v *bool) *CompositeMo
 	return _u
 }
 
+// SetFallback sets the "fallback" field.
+func (_u *CompositeModelRouteUpdateOne) SetFallback(v bool) *CompositeModelRouteUpdateOne {
+	_u.mutation.SetFallback(v)
+	return _u
+}
+
+// SetNillableFallback sets the "fallback" field if the given value is not nil.
+func (_u *CompositeModelRouteUpdateOne) SetNillableFallback(v *bool) *CompositeModelRouteUpdateOne {
+	if v != nil {
+		_u.SetFallback(*v)
+	}
+	return _u
+}
+
 // SetNotes sets the "notes" field.
 func (_u *CompositeModelRouteUpdateOne) SetNotes(v string) *CompositeModelRouteUpdateOne {
 	_u.mutation.SetNotes(v)
@@ -715,6 +746,9 @@ func (_u *CompositeModelRouteUpdateOne) sqlSave(ctx context.Context) (_node *Com
 	}
 	if value, ok := _u.mutation.Enabled(); ok {
 		_spec.SetField(compositemodelroute.FieldEnabled, field.TypeBool, value)
+	}
+	if value, ok := _u.mutation.Fallback(); ok {
+		_spec.SetField(compositemodelroute.FieldFallback, field.TypeBool, value)
 	}
 	if value, ok := _u.mutation.Notes(); ok {
 		_spec.SetField(compositemodelroute.FieldNotes, field.TypeString, value)

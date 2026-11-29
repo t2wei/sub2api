@@ -273,6 +273,7 @@ func compositeRouteFromInput(groupID int64, input CompositeRouteInput) (*Composi
 		Endpoint:       input.Endpoint,
 		Priority:       input.Priority,
 		Enabled:        input.Enabled,
+		Fallback:       input.Fallback, // [OXSCI] P198 T8
 		Notes:          input.Notes,
 	}, nil
 }
