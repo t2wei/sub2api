@@ -199,7 +199,9 @@ func TestKeyAvailability_ClaudeCodeOnlyGroupIsCheckedItself(t *testing.T) {
 	require.Equal(t, map[string]any{"available": true}, decodeAvailability(t, recorder))
 }
 
-func TestKeyAvailability_RejectsKeysWithoutGroupAndOpenAIGroups(t *testing.T) {
+// An OpenAI group that does not take /v1/messages is not probed (404); one that
+// does is answered by xsciOpenAIKeyAvailability (xsci_openai_availability_test.go).
+func TestKeyAvailability_RejectsKeysWithoutGroupAndOpenAIGroupsWithoutMessagesDispatch(t *testing.T) {
 	f := newAvailabilityFixture(t, availabilityTestGroup(), availabilityTestAccount(9410))
 	f.apiKey.GroupID, f.apiKey.Group = nil, nil
 	c, recorder := f.context(http.MethodGet, "/v1/sub2api/availability", "")
