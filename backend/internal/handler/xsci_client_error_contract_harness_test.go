@@ -587,6 +587,7 @@ func (e *ceEnv) router() (*gin.Engine, *GatewayHandler) {
 	v1.Use(InboundEndpointMiddleware())
 	v1.Use(gin.HandlerFunc(middleware.NewAPIKeyAuthMiddleware(apiKeySvc, subSvc, cfg)))
 	v1.Use(middleware.GroupModelAllowlist())
+	v1.Use(middleware.RejectConflictingRequestFields())
 	v1.Use(middleware.RequireGroupAssignment(settingSvc, middleware.AnthropicErrorWriter))
 	v1.POST("/messages", h.Messages)
 	v1.POST("/messages/count_tokens", h.CountTokens)
