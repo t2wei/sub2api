@@ -3,9 +3,10 @@
 Every error sub2api returns to a client on `POST /v1/messages` and
 `POST /v1/messages/count_tokens` (groups on the `anthropic` platform: Anthropic
 OAuth / setup-token / API-key accounts and Bedrock accounts), as the client sees
-it on the wire; and, in §10, every error and decline on `POST /v1/messages` of
+it on the wire; in §10, every error and decline on `POST /v1/messages` of
 a group on the `openai` platform, where sub2api translates the Messages request
-to OpenAI Responses (P198 T4). It is written for callers that classify these errors (e.g. the
+to OpenAI Responses (P198 T4); and, in §11, how a composite group (the agents'
+one key per environment) lands each request on one of the two (P198 T4). It is written for callers that classify these errors (e.g. the
 oma-core runtime adapter calling token.xsci.ai through the Claude Agent SDK /
 Claude Code CLI) and states sub2api facts only: what happened, whether the same
 request can succeed, whether waiting helps. What a caller does about each row is
@@ -21,7 +22,8 @@ P160 T9 rework, and `model_unsupported` for a model the group did not serve in
 the last 7 days (P160 Q6). Upstream v0.2.26 sync (P198 T3): adds
 `E-REQ-BODY-DUPLICATE-FIELD`; every other row unchanged. P198 T4: §10, the
 OpenAI-platform groups' `/v1/messages` (the Messages translation), with its
-own table and a refusal answer for OpenAI's policy blocks; §2 unchanged.
+own table and a refusal answer for OpenAI's policy blocks; §11, composite
+groups (native first); §2 unchanged.
 
 ## 1. How an error looks on the wire
 
@@ -288,7 +290,8 @@ for 2026-11-12 15:54Z – 11-19 15:54Z under the build before this contract
   with the code a request would get now: `no_available_accounts` (with
   `retry_after_s` when known) or `model_unsupported`. The probe sends nothing
   upstream; it reads the "model not found" answers accounts already gave. On an
-  OpenAI-platform group it answers the same way (§10.4).
+  OpenAI-platform group it answers the same way (§10.4), and on a composite
+  group for the platform the model lands on (§11).
 - On an OpenAI-platform group a decline is not an error: it is HTTP 200 with
   `stop_reason: "refusal"`, exactly as Claude declines (§10).
 
@@ -349,8 +352,7 @@ can add or change rows; check §7.
   when turned on (through the same envelope, code `gateway_error`): the Claude
   Code version gate (400), beta-policy `block` rules (400 `beta feature … is not
   allowed`), content moderation / security audit, the reasoning-effort policy
-  (403), composite groups (400 `Model is not supported by composite groups`),
-  TypeSafe System One groups (404), group profit control (503 `No available
+  (403), TypeSafe System One groups (404), group profit control (503 `No available
   accounts: all candidates rejected by group profit control`, code
   `no_available_accounts`), `gateway.failover_on_400`, the Antigravity
   prompt-too-long fallback. Warmup interception answers with a mock 200.
@@ -405,7 +407,8 @@ The harness (`xsci_client_error_contract_harness_test.go`) builds the `/v1`
 middleware chain of `routes/gateway.go` in the same order (contract mark,
 request logger, body limit, client request id, ops error logger, endpoint,
 API-key auth, group model allowlist, duplicate-field check, group assignment; the composite-group
-rewrite is left out, a no-op for anthropic groups), a real `GatewayHandler` and
+step is left out, a no-op for anthropic groups — the composite run of §11 adds
+it), a real `GatewayHandler` and
 `GatewayService`, a scripted upstream, and in-memory repositories (account
 state writes — rate limits, model cooldowns — land on the in-memory accounts,
 as the database write does on prod; a usage log whose served lookup answers
@@ -550,8 +553,7 @@ estimate as Retry-After.
 
 ### 10.5 Not covered (OpenAI-platform groups)
 
-- Composite groups (P198 T2 Q3), Grok and the multi-protocol API-key
-  providers; accounts the translation routes to Chat Completions or to a native
+- Grok and the multi-protocol API-key providers (composite groups: §11); accounts the translation routes to Chat Completions or to a native
   Anthropic endpoint; `/v1/messages/count_tokens` (its own bridge).
 - Off for OxSci's OpenAI groups, each with its own answer through the envelope
   (code `gateway_error` unless §4 names it) when turned on: the cyber session
@@ -561,3 +563,42 @@ estimate as Retry-After.
 - `"stream": false` requests get nothing until the upstream finishes (no
   keepalive; a long reasoning can meet an idle timeout in front of sub2api,
   P198 T3 e).
+
+## 11. Composite groups (one key per environment)
+
+A composite group holds accounts of several platforms; the agents' key of an
+environment is bound to one (P198 T2 Q3). Each request's model is resolved as
+the composite-route step of `routes/gateway.go` does: an explicit composite
+route, else account model ownership (accounts whose model mapping claims the
+model), else the model-name detector (`claude-*` → anthropic, `gpt-*` →
+openai, …), then **native first** (P198 T4, the user's rule) for a Claude
+model on `/v1/messages` and its count_tokens:
+
+- the group has Claude accounts (anthropic platform, Bedrock included, or
+  Antigravity accounts in mixed scheduling; bound to the group, active and
+  switched on — rate limits, cooldowns, overload and temporary
+  unschedulability do not count): the model stays on them, also while they
+  are throttled — never a silent switch to another vendor;
+- the group has none and Messages dispatch is on: the model is mapped by the
+  group's Messages dispatch mapping (`messages_dispatch_model_config`, now kept
+  on composite groups) and served by its OpenAI accounts;
+- an explicit composite route for the model always wins.
+
+What the client sees is then the table of the platform the request landed
+on: §2 for a Claude model on Claude accounts (the test drives every §2 row
+again with the key's group composite:
+`TestXSciClientErrorContractCompositeGroup`), §10 for a GPT model or a Claude
+model mapped to GPT (`TestXSciOpenAIClientErrorContractCompositeGroup`). The
+availability probe resolves `?model=` the same way and answers with that
+platform's branch (§4 / §10.4); a model that resolves to no platform —
+unknown, or claimed by accounts of several platforms — is
+`{"available":false,"code":"model_unsupported"}`, and a request for it is
+answered `400` `invalid_request_error` `gateway_error` `Model is not supported
+by composite groups` (no upstream call); a composite probe without `?model=` is
+a 400. The composite step's own rejections on `/v1/messages` are gateway
+answers too, code `gateway_error` (until P198 T4 OpenAI-style bodies): a model
+claimed on several platforms with an OpenAI OAuth account among them (`400`
+`Model "{model}" is mapped on multiple provider platforms in this group;
+configure an explicit composite route`) and a failed route lookup (`500`
+`Failed to resolve composite model route`). Pure openai groups (Messages dispatch maps every Claude
+model, as before) and anthropic groups are unchanged.
