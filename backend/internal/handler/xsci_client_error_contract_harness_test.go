@@ -13,6 +13,7 @@ package handler
 // way a client sees it: status, headers and body bytes.
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -31,6 +32,7 @@ import (
 	middleware "github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -466,6 +468,12 @@ type ceEnv struct {
 	// log); none by default.
 	served        map[string]bool
 	servedLookups atomic.Int32
+	// composite runs the request through a composite group (P198 T4: the
+	// agents' one key per environment) with the composite-route resolution of
+	// routes/gateway.go; the accounts stay Claude accounts.
+	composite bool
+	// compositeTargets records the platform each composite resolution chose.
+	compositeTargets []string
 }
 
 func newCEEnv(t *testing.T) *ceEnv {
@@ -550,6 +558,11 @@ func prodRule1() *model.ErrorPassthroughRule {
 
 func (e *ceEnv) router() (*gin.Engine, *GatewayHandler) {
 	cfg := e.cfg
+	var compositeResolver *service.CompositeRouteResolver
+	if e.composite {
+		e.group.Platform = service.PlatformComposite
+		compositeResolver = service.NewCompositeRouteResolver(nil)
+	}
 	e.accountRepo = &ceAccountRepo{accounts: e.accounts}
 	settingSvc := service.NewSettingService(&ceSettingRepo{values: e.settings}, cfg)
 	apiKeySvc := service.NewAPIKeyService(&ceAPIKeyRepo{key: e.key, lookErr: e.keyLookErr}, nil, nil, nil, nil, nil, cfg)
@@ -568,7 +581,7 @@ func (e *ceEnv) router() (*gin.Engine, *GatewayHandler) {
 		e.accountRepo, &groupMapRepo{fakeGroupRepo: &fakeGroupRepo{group: e.group}, groups: map[int64]*service.Group{e.group.ID: e.group}},
 		usageRepo, &compatStreamUsageBillingRepo{}, nil, nil, nil, nil, cfg,
 		snapshot, concurrencySvc, service.NewBillingService(cfg, nil), rateLimitSvc, billingCache, nil, e.upstream,
-		&service.DeferredService{}, nil, nil, nil, nil, settingSvc, nil, nil, nil, nil, nil, nil,
+		&service.DeferredService{}, nil, nil, nil, nil, settingSvc, nil, nil, nil, compositeResolver, nil, nil,
 	)
 	passthrough := service.NewErrorPassthroughService(&ceRuleRepo{rules: e.rules}, nil)
 	cfg.Gateway.MaxAccountSwitches = e.maxSwitches
@@ -588,11 +601,47 @@ func (e *ceEnv) router() (*gin.Engine, *GatewayHandler) {
 	v1.Use(gin.HandlerFunc(middleware.NewAPIKeyAuthMiddleware(apiKeySvc, subSvc, cfg)))
 	v1.Use(middleware.GroupModelAllowlist())
 	v1.Use(middleware.RejectConflictingRequestFields())
+	if compositeResolver != nil {
+		v1.Use(ceCompositeTarget(compositeResolver, func(platform string) { e.compositeTargets = append(e.compositeTargets, platform) }))
+	}
 	v1.Use(middleware.RequireGroupAssignment(settingSvc, middleware.AnthropicErrorWriter))
 	v1.POST("/messages", h.Messages)
 	v1.POST("/messages/count_tokens", h.CountTokens)
 	v1.GET("/sub2api/availability", h.KeyAvailability)
 	return r, h
+}
+
+// ceCompositeTarget is the composite-route step of routes/gateway.go
+// (compositeTargetPlatformMiddleware: the request's model resolved through
+// the group's resolver, native first) for the harness, which cannot import
+// routes.
+func ceCompositeTarget(resolver *service.CompositeRouteResolver, resolved func(platform string)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		apiKey, ok := middleware.GetAPIKeyFromContext(c)
+		if !ok || apiKey == nil || apiKey.Group == nil || apiKey.Group.Platform != service.PlatformComposite || c.Request.Method == http.MethodGet {
+			c.Next()
+			return
+		}
+		body, err := io.ReadAll(c.Request.Body)
+		if err != nil {
+			c.Next()
+			return
+		}
+		c.Request.Body = io.NopCloser(bytes.NewReader(body))
+		if model := gjson.GetBytes(body, "model").String(); model != "" {
+			endpoint := service.CompositeRouteEndpointMessages
+			if strings.Contains(c.Request.URL.Path, "/count_tokens") {
+				endpoint = service.CompositeRouteEndpointCountTokens
+			}
+			if decision, err := resolver.XSciResolveForGroup(c.Request.Context(), apiKey.Group, model, endpoint); err == nil && decision.Matched {
+				c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), decision))
+				if resolved != nil {
+					resolved(decision.TargetPlatform)
+				}
+			}
+		}
+		c.Next()
+	}
 }
 
 // ceRequest is what the client sends.

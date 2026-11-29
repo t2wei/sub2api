@@ -34,6 +34,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -903,7 +904,29 @@ func ceDirectInvalidAuthLimiter(t *testing.T) *httptest.ResponseRecorder {
 }
 
 func TestXSciClientErrorContract(t *testing.T) {
+	ceRunContract(t, false)
+}
+
+// TestXSciClientErrorContractCompositeGroup drives every row again with the
+// key's group a composite group whose Claude model resolves to its Claude
+// accounts (P198 T4: agents get one composite key per environment), so the
+// Claude-path rules (P160 T3 / T9, P146 T11) hold for Claude requests there.
+// Rows the group platform does not reach are listed in ceCompositeSkips.
+func TestXSciClientErrorContractCompositeGroup(t *testing.T) {
+	ceRunContract(t, true)
+}
+
+// ceCompositeSkips are the drives a composite group cannot reach, with why.
+var ceCompositeSkips = map[string]string{}
+
+func ceRunContract(t *testing.T, composite bool) {
 	gin.SetMode(gin.TestMode) // once, before the parallel rows
+	var compositeResolved atomic.Int32
+	if composite {
+		t.Cleanup(func() {
+			require.GreaterOrEqual(t, compositeResolved.Load(), int32(70), "the composite drives went through the composite resolution")
+		})
+	}
 	seen := map[string]bool{}
 	for _, row := range ceContract {
 		row := row
@@ -922,10 +945,16 @@ func TestXSciClientErrorContract(t *testing.T) {
 				t.Run(name, func(t *testing.T) {
 					var rec *httptest.ResponseRecorder
 					var e *ceEnv
+					if composite {
+						if why, skip := ceCompositeSkips[row.ID+"/"+name]; skip {
+							t.Skip(why)
+						}
+					}
 					if d.direct != nil {
 						rec = d.direct(t)
 					} else {
 						e = newCEEnv(t)
+						e.composite = composite
 						if d.env != nil {
 							d.env(e)
 						}
@@ -936,6 +965,15 @@ func TestXSciClientErrorContract(t *testing.T) {
 						}
 					}
 					ceAssert(t, row, d.want, rec)
+					if composite && e != nil {
+						require.Equal(t, service.PlatformComposite, e.group.Platform)
+						for _, target := range e.compositeTargets {
+							require.Equal(t, service.PlatformAnthropic, target, "a Claude model in a composite group with Claude accounts stays on them")
+						}
+						if len(e.compositeTargets) > 0 {
+							compositeResolved.Add(1)
+						}
+					}
 					if d.check != nil {
 						d.check(t, e, rec)
 					}

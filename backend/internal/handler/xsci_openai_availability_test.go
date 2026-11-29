@@ -164,3 +164,157 @@ func TestXSciOpenAIAvailability_GroupWithoutMessagesDispatchIs404(t *testing.T) 
 func TestXSciOpenAIAvailability_RetiredModelOnSeatIsUnsupported(t *testing.T) {
 	require.Equal(t, map[string]any{"available": false, "code": "model_unsupported"}, xsciOAIAvailability(t, true, "gpt-5.5", xsciOAISeat(9460)))
 }
+
+// ---- composite groups (P198 T2 Q3: one key per environment) ----
+
+const xsciCompositeGroupID = int64(9470)
+
+// xsciCompositeAvailRepo serves both gateways' account lookups for one
+// composite group, filtered by platform as the database does.
+type xsciCompositeAvailRepo struct {
+	service.AccountRepository
+	accounts []*service.Account
+}
+
+func (r *xsciCompositeAvailRepo) byPlatforms(platforms []string, transientToo bool) []service.Account {
+	var out []service.Account
+	for _, a := range r.accounts {
+		if a.Status != service.StatusActive || !a.Schedulable {
+			continue
+		}
+		for _, p := range platforms {
+			if a.Platform == p {
+				out = append(out, *a)
+			}
+		}
+	}
+	return out
+}
+
+func (r *xsciCompositeAvailRepo) ListModelAvailabilityCandidates(_ context.Context, _ *int64, platforms []string, _ bool) ([]service.Account, error) {
+	return r.byPlatforms(platforms, true), nil
+}
+
+// ListAllWithFilters is the native-first membership lookup: bound accounts of
+// one platform, whatever their status.
+func (r *xsciCompositeAvailRepo) ListAllWithFilters(_ context.Context, platform, _, _, _ string, _ int64, _ string) ([]service.Account, error) {
+	var out []service.Account
+	for _, a := range r.accounts {
+		if a.Platform == platform {
+			out = append(out, *a)
+		}
+	}
+	return out, nil
+}
+
+func (r *xsciCompositeAvailRepo) ListSchedulableByPlatform(_ context.Context, platform string) ([]service.Account, error) {
+	return r.byPlatforms([]string{platform}, false), nil
+}
+
+func (r *xsciCompositeAvailRepo) ListSchedulableByGroupIDAndPlatform(_ context.Context, _ int64, platform string) ([]service.Account, error) {
+	return r.byPlatforms([]string{platform}, false), nil
+}
+
+func (r *xsciCompositeAvailRepo) GetByID(_ context.Context, id int64) (*service.Account, error) {
+	for _, a := range r.accounts {
+		if a.ID == id {
+			return a, nil
+		}
+	}
+	return nil, service.ErrAccountNotFound
+}
+
+func xsciCompositeClaude(id int64) *service.Account {
+	return &service.Account{
+		ID: id, Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey,
+		Status: service.StatusActive, Schedulable: true, Concurrency: 1,
+		AccountGroups: []service.AccountGroup{{AccountID: id, GroupID: xsciCompositeGroupID}},
+	}
+}
+
+func xsciCompositeSeat(id int64) *service.Account {
+	a := xsciOAISeat(id)
+	a.AccountGroups = []service.AccountGroup{{AccountID: id, GroupID: xsciCompositeGroupID}}
+	return a
+}
+
+func xsciCompositeAvailability(t *testing.T, model string, accounts ...*service.Account) (int, map[string]any) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	cfg := &config.Config{RunMode: config.RunModeSimple}
+	repo := &xsciCompositeAvailRepo{accounts: accounts}
+	group := &service.Group{
+		ID: xsciCompositeGroupID, Hydrated: true, Platform: service.PlatformComposite, Status: service.StatusActive,
+		AllowMessagesDispatch:       true,
+		MessagesDispatchModelConfig: service.OpenAIMessagesDispatchModelConfig{OpusMappedModel: "gpt-6.1"},
+	}
+	resolver := service.NewCompositeRouteResolver(nil)
+	schedulerCache := &groupScopedSchedulerCache{fakeSchedulerCache: &fakeSchedulerCache{accounts: accounts}}
+	gatewayService := service.NewGatewayService(
+		repo, &groupMapRepo{fakeGroupRepo: &fakeGroupRepo{}, groups: map[int64]*service.Group{group.ID: group}},
+		nil, nil, nil, nil, nil, nil, cfg,
+		service.NewSchedulerSnapshotService(schedulerCache, nil, nil, nil, nil),
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, resolver, nil, nil,
+	)
+	openAIService := service.NewOpenAIGatewayService(repo, nil, nil, nil, nil, nil, nil, cfg, nil, nil,
+		nil, nil, nil, nil, &service.DeferredService{}, nil, nil, nil, nil, nil, nil, nil)
+	h := &GatewayHandler{gatewayService: gatewayService, openAIGatewayService: openAIService, cfg: cfg}
+	groupID := group.ID
+	apiKey := &service.APIKey{ID: 9471, UserID: 9472, GroupID: &groupID, Group: group, Status: service.StatusActive, User: &service.User{ID: 9472, Concurrency: 10}}
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	path := "/v1/sub2api/availability"
+	if model != "" {
+		path += "?model=" + model
+	}
+	c.Request = httptest.NewRequest(http.MethodGet, path, nil).WithContext(context.WithValue(context.Background(), ctxkey.Group, group))
+	c.Set(string(middleware.ContextKeyAPIKey), apiKey)
+	c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: apiKey.UserID, Concurrency: 10})
+
+	h.KeyAvailability(c)
+	if recorder.Code != http.StatusOK {
+		return recorder.Code, nil
+	}
+	return recorder.Code, decodeAvailability(t, recorder)
+}
+
+func TestXSciCompositeAvailability_ClaudeModelOnClaudeAccounts(t *testing.T) {
+	_, body := xsciCompositeAvailability(t, "claude-opus-5", xsciCompositeClaude(9480), xsciCompositeSeat(9481))
+	require.Equal(t, map[string]any{"available": true}, body)
+}
+
+// Native first: a throttled Claude pool is answered as such, never by the GPT
+// seat next to it.
+func TestXSciCompositeAvailability_ThrottledClaudeIsNotSwitchedToGPT(t *testing.T) {
+	claude := xsciCompositeClaude(9480)
+	claude.RateLimitResetAt = availabilityTimePtr(time.Now().Add(20 * time.Minute))
+	_, body := xsciCompositeAvailability(t, "claude-opus-5", claude, xsciCompositeSeat(9481))
+	require.Equal(t, false, body["available"])
+	require.Equal(t, "no_available_accounts", body["code"])
+	require.InDelta(t, 1200, body["retry_after_s"], 2, "the Claude account's reset, not the seat")
+}
+
+func TestXSciCompositeAvailability_ClaudeModelWithoutClaudeAccountsIsMappedToGPT(t *testing.T) {
+	_, body := xsciCompositeAvailability(t, "claude-opus-5", xsciCompositeSeat(9481))
+	require.Equal(t, map[string]any{"available": true}, body)
+
+	seat := xsciCompositeSeat(9481)
+	seat.RateLimitResetAt = availabilityTimePtr(time.Now().Add(15 * time.Minute))
+	_, body = xsciCompositeAvailability(t, "claude-opus-5", seat)
+	require.Equal(t, "no_available_accounts", body["code"])
+	require.InDelta(t, 900, body["retry_after_s"], 2, "the seat that serves the mapped model")
+}
+
+func TestXSciCompositeAvailability_GPTModel(t *testing.T) {
+	_, body := xsciCompositeAvailability(t, "gpt-6.1", xsciCompositeClaude(9480), xsciCompositeSeat(9481))
+	require.Equal(t, map[string]any{"available": true}, body)
+}
+
+func TestXSciCompositeAvailability_UnknownModelAndNoModel(t *testing.T) {
+	_, body := xsciCompositeAvailability(t, "mystery-model", xsciCompositeClaude(9480))
+	require.Equal(t, map[string]any{"available": false, "code": "model_unsupported"}, body)
+
+	status, _ := xsciCompositeAvailability(t, "", xsciCompositeClaude(9480))
+	require.Equal(t, http.StatusBadRequest, status)
+}

@@ -146,3 +146,17 @@ func xsciModelNotFoundEverywhere(
 		ModelNotFound: true,
 	}
 }
+
+// XSciAbortWithGatewayError answers a request a route step rejects (the
+// composite-route step: a model claimed on several platforms, a failed route
+// lookup) as a contract gateway answer and aborts the chain, when the request
+// is on the surface. It returns false (nothing written) off the surface.
+// [OXSCI] P198 T4.
+func XSciAbortWithGatewayError(c *gin.Context, status int, errType, message string) bool {
+	if !service.XSciAnthropicSurface(c) {
+		return false
+	}
+	xsciStreamingAwareError(c, status, errType, "", message, false)
+	c.Abort()
+	return true
+}

@@ -32,7 +32,8 @@ type keyAvailabilityResponse struct {
 
 // KeyAvailability answers "would a request with this key and model find an
 // account right now?" for the key's group. An OpenAI-gateway group is answered
-// by xsciOpenAIKeyAvailability (P198 T4); a composite group is not supported.
+// by xsciOpenAIKeyAvailability, a composite group by
+// xsciCompositeKeyAvailability (P198 T4).
 // GET /v1/sub2api/availability?model=<model>
 //
 // It runs the same account filter as count_tokens (SelectAccountForModel):
@@ -60,17 +61,25 @@ func (h *GatewayHandler) KeyAvailability(c *gin.Context) {
 		zap.String("model", model),
 	)
 
-	ensureCompositeTargetPlatform(c, apiKey, model)
+	if apiKey.Group.Platform == service.PlatformComposite {
+		h.xsciCompositeKeyAvailability(c, apiKey, model, reqLog) // P198 T4
+		return
+	}
 	platform := effectiveAPIKeyPlatform(c, apiKey)
-	if platform != service.PlatformComposite && domain.UsesOpenAIGateway(platform) {
+	if domain.UsesOpenAIGateway(platform) {
 		h.xsciOpenAIKeyAvailability(c, apiKey, model, reqLog) // P198 T4
 		return
 	}
-	if platform == "" || platform == service.PlatformComposite || domain.UsesOpenAIGateway(platform) {
+	if platform == "" {
 		h.errorResponse(c, http.StatusNotFound, "not_found_error", "Availability is not supported for this group platform")
 		return
 	}
+	h.keyAvailabilityForPlatform(c, apiKey, model, platform, reqLog)
+}
 
+// keyAvailabilityForPlatform answers for a group (or a composite group's
+// route) served by the Anthropic gateway: anthropic, gemini, antigravity.
+func (h *GatewayHandler) keyAvailabilityForPlatform(c *gin.Context, apiKey *service.APIKey, model, platform string, reqLog *zap.Logger) {
 	ctx := service.SetClaudeCodeClient(c.Request.Context(), true)
 	c.Header("Cache-Control", "no-store")
 	_, err := h.gatewayService.SelectAccountForModel(ctx, apiKey.GroupID, "", model)

@@ -26,6 +26,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -104,4 +105,40 @@ func xsciOpenAINoAccountRetryAfter(c *gin.Context, svc *service.OpenAIGatewaySer
 		return 0
 	}
 	return service.RetryAfterSeconds(at, time.Now())
+}
+
+// xsciCompositeKeyAvailability answers for a composite group (P198 T2 Q3: one
+// key per environment): the model is resolved as a /v1/messages request
+// resolves it (explicit route, account ownership, the model-name detector,
+// native first), then answered by the branch of the platform it lands on — the
+// Anthropic one for a Claude model on Claude accounts, the OpenAI one for a
+// GPT model or a Claude model mapped to GPT. A model that resolves to no
+// platform (unknown, or ambiguous across platforms) is model_unsupported:
+// waiting does not help. A composite probe needs ?model=.
+func (h *GatewayHandler) xsciCompositeKeyAvailability(c *gin.Context, apiKey *service.APIKey, model string, reqLog *zap.Logger) {
+	if model == "" {
+		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required for a composite group")
+		return
+	}
+	decision, _, err := h.gatewayService.XSciResolveCompositeRoute(c.Request.Context(), apiKey.Group, model, service.CompositeRouteEndpointMessages)
+	if err != nil {
+		reqLog.Error("gateway.availability_composite_resolve_failed", zap.Error(err))
+		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Availability check failed")
+		return
+	}
+	if !decision.Matched {
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, keyAvailabilityResponse{Available: false, Code: service.XSciCodeModelUnsupported})
+		return
+	}
+	c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), decision))
+	routed := model
+	if upstream := strings.TrimSpace(decision.UpstreamModel); upstream != "" {
+		routed = upstream
+	}
+	if domain.UsesOpenAIGateway(decision.TargetPlatform) {
+		h.xsciOpenAIKeyAvailability(c, apiKey, routed, reqLog)
+		return
+	}
+	h.keyAvailabilityForPlatform(c, apiKey, routed, decision.TargetPlatform, reqLog)
 }
