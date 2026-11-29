@@ -102,25 +102,23 @@ func TestXSciNativeFirst_LeavesEverythingElseAlone(t *testing.T) {
 	}
 }
 
-// xsciMembershipRepo serves the persistent candidate list (active and
-// switched on, any transient state) by platform.
+// xsciMembershipRepo serves the accounts bound to a group by platform, with no
+// status filter (ListAllWithFilters with status "").
 type xsciMembershipRepo struct {
 	AccountRepository
 	accounts []Account
 	calls    int
 }
 
-func (r *xsciMembershipRepo) ListModelAvailabilityCandidates(_ context.Context, groupID *int64, platforms []string, _ bool) ([]Account, error) {
+func (r *xsciMembershipRepo) ListAllWithFilters(_ context.Context, platform, _, status, _ string, _ int64, _ string) ([]Account, error) {
 	r.calls++
+	if status != "" {
+		panic("membership must not filter by status")
+	}
 	var out []Account
 	for _, a := range r.accounts {
-		if a.Status != StatusActive || !a.Schedulable {
-			continue
-		}
-		for _, p := range platforms {
-			if a.Platform == p {
-				out = append(out, a)
-			}
+		if a.Platform == platform {
+			out = append(out, a)
 		}
 	}
 	return out, nil
@@ -139,7 +137,9 @@ func TestXSciCompositeHasPlatformAccounts_IsMembershipNotAvailability(t *testing
 		{"Antigravity in mixed scheduling counts", []Account{{ID: 1, Platform: PlatformAntigravity, Status: StatusActive, Schedulable: true, Extra: map[string]any{"mixed_scheduling": true}}}, true},
 		{"Antigravity alone does not", []Account{{ID: 1, Platform: PlatformAntigravity, Status: StatusActive, Schedulable: true}}, false},
 		{"only OpenAI accounts", []Account{{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true}}, false},
-		{"a Claude account switched off by hand", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: false}}, false},
+		{"a Claude account switched off by hand still counts", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: false}}, true},
+		{"a Claude account in error still counts", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusError, Schedulable: true}}, true},
+		{"a disabled Claude account still counts", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusDisabled}}, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

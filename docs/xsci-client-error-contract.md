@@ -575,10 +575,11 @@ openai, …), then **native first** (P198 T4, the user's rule) for a Claude
 model on `/v1/messages` and its count_tokens:
 
 - the group has Claude accounts (anthropic platform, Bedrock included, or
-  Antigravity accounts in mixed scheduling; bound to the group, active and
-  switched on — rate limits, cooldowns, overload and temporary
-  unschedulability do not count): the model stays on them, also while they
-  are throttled — never a silent switch to another vendor;
+  Antigravity accounts in mixed scheduling) bound to it, whatever their
+  status — active, rate limited, in error or switched off by hand: the model
+  stays on them, also while they are throttled or broken, and the client gets
+  that platform's answer — never a silent switch to another vendor. To map
+  Claude models to GPT, unbind the group's Claude accounts;
 - the group has none and Messages dispatch is on: the model is mapped by the
   group's Messages dispatch mapping (`messages_dispatch_model_config`, now kept
   on composite groups) and served by its OpenAI accounts;
