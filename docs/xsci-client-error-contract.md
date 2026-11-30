@@ -291,7 +291,8 @@ for 2026-11-12 15:54Z – 11-19 15:54Z under the build before this contract
   `retry_after_s` when known) or `model_unsupported`. The probe sends nothing
   upstream; it reads the "model not found" answers accounts already gave. On an
   OpenAI-platform group it answers the same way (§10.4), and on a composite
-  group for the platform the model lands on (§11).
+  group for the platform the model lands on — without `?model=`, for one side
+  of the group, native first (§11).
 - On an OpenAI-platform group a decline is not an error: it is HTTP 200 with
   `stop_reason: "refusal"`, exactly as Claude declines (§10).
 
@@ -642,8 +643,19 @@ platform's branch (§4 / §10.4); a model that resolves to no platform —
 unknown, or claimed by accounts of several platforms — is
 `{"available":false,"code":"model_unsupported"}`, and a request for it is
 answered `400` `invalid_request_error` `gateway_error` `Model is not supported
-by composite groups` (no upstream call); a composite probe without `?model=` is
-a 400. The composite step's own rejections on `/v1/messages` are gateway
+by composite groups` (no upstream call). A composite probe without `?model=`
+(oma-core's `llm_pool_gate` sends one when the task pins no model) is answered
+native first by one side of the group, as a pure group of that vendor answers
+a probe without a model (P198 T10): the group has Claude accounts bound to it
+(the same membership as native first — any status; Antigravity only in mixed
+scheduling) → the Claude side, looking at those accounts only, as an anthropic
+group (§4); else it has OpenAI accounts (any status) → the OpenAI side, looking
+at those only, as an openai group (§10.4, so `404` while Messages dispatch is
+off); else → as an empty anthropic group,
+`{"available":false,"code":"no_available_accounts"}`. A failed membership
+lookup counts as having the accounts. Until P198 T10 that probe was a `400`
+(`model is required for a composite group`), which the gate reads as no
+answer. The composite step's own rejections on `/v1/messages` are gateway
 answers too, code `gateway_error` (until P198 T4 OpenAI-style bodies): a model
 claimed on several platforms with an OpenAI OAuth account among them (`400`
 `Model "{model}" is mapped on multiple provider platforms in this group;

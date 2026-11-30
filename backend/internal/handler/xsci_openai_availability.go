@@ -114,22 +114,31 @@ func xsciOpenAINoAccountRetryAfter(c *gin.Context, svc *service.OpenAIGatewaySer
 // Anthropic one for a Claude model on Claude accounts, the OpenAI one for a
 // GPT model or a Claude model mapped to GPT. A model that resolves to no
 // platform (unknown, or ambiguous across platforms) is model_unsupported:
-// waiting does not help. A composite probe needs ?model=.
+// waiting does not help.
+//
+// A probe without ?model= (P198 T10 #198) is answered native first, by one
+// side of the group as a pure group of that vendor answers it: the Claude
+// side when Claude accounts are bound to the group (whatever their status),
+// looking at those accounts only, as an anthropic group; else the OpenAI side
+// when OpenAI accounts are, as an openai group; else as an empty anthropic
+// group (no_available_accounts). Until T10 it was a 400.
 func (h *GatewayHandler) xsciCompositeKeyAvailability(c *gin.Context, apiKey *service.APIKey, model string, reqLog *zap.Logger) {
+	var decision service.CompositeRouteDecision
 	if model == "" {
-		h.errorResponse(c, http.StatusBadRequest, "invalid_request_error", "model is required for a composite group")
-		return
-	}
-	decision, _, err := h.gatewayService.XSciResolveCompositeRoute(c.Request.Context(), apiKey.Group, model, service.CompositeRouteEndpointMessages)
-	if err != nil {
-		reqLog.Error("gateway.availability_composite_resolve_failed", zap.Error(err))
-		h.errorResponse(c, http.StatusInternalServerError, "api_error", "Availability check failed")
-		return
-	}
-	if !decision.Matched {
-		c.Header("Cache-Control", "no-store")
-		c.JSON(http.StatusOK, keyAvailabilityResponse{Available: false, Code: service.XSciCodeModelUnsupported})
-		return
+		decision = h.gatewayService.XSciCompositeNoModelRoute(c.Request.Context(), apiKey.Group)
+	} else {
+		var err error
+		decision, _, err = h.gatewayService.XSciResolveCompositeRoute(c.Request.Context(), apiKey.Group, model, service.CompositeRouteEndpointMessages)
+		if err != nil {
+			reqLog.Error("gateway.availability_composite_resolve_failed", zap.Error(err))
+			h.errorResponse(c, http.StatusInternalServerError, "api_error", "Availability check failed")
+			return
+		}
+		if !decision.Matched {
+			c.Header("Cache-Control", "no-store")
+			c.JSON(http.StatusOK, keyAvailabilityResponse{Available: false, Code: service.XSciCodeModelUnsupported})
+			return
+		}
 	}
 	c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), decision))
 	routed := model
