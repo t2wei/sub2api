@@ -140,6 +140,29 @@ func (s *GatewayService) xsciCompositeHasPlatformAccounts(ctx context.Context, g
 	return has, nil
 }
 
+// XSciCompositeNoModelRoute is the side of a composite group that answers an
+// availability probe without a model (P198 T10 #198), native first as for a
+// Claude model on /v1/messages: the Claude side (anthropic, Antigravity in
+// mixed scheduling) when the group has Claude accounts bound to it, whatever
+// their status — the membership above; else the OpenAI side when it has
+// OpenAI accounts; else the Claude side, which then has no account, as an
+// empty anthropic group. A failed lookup counts as having the accounts, as for
+// native first. The decision carries no model and no source.
+func (s *GatewayService) XSciCompositeNoModelRoute(ctx context.Context, group *Group) CompositeRouteDecision {
+	decision := CompositeRouteDecision{Matched: true, TargetPlatform: PlatformAnthropic, Endpoint: CompositeRouteEndpointMessages}
+	if group == nil {
+		return decision
+	}
+	decision.GroupID = group.ID
+	if has, err := s.xsciCompositeHasPlatformAccounts(ctx, group.ID, xsciNativeClaudePlatforms); err != nil || has {
+		return decision
+	}
+	if has, err := s.xsciCompositeHasPlatformAccounts(ctx, group.ID, []string{PlatformOpenAI}); err != nil || has {
+		decision.TargetPlatform = PlatformOpenAI
+	}
+	return decision
+}
+
 // XSciResolveCompositeRoute resolves model for a composite group as a request
 // to endpoint would be (explicit route, account ownership, the model-name
 // detector, then native first). ok is false when the group is not composite.

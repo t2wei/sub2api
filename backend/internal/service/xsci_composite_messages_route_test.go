@@ -152,6 +152,54 @@ func TestXSciCompositeHasPlatformAccounts_IsMembershipNotAvailability(t *testing
 	}
 }
 
+// P198 T10 #198: a probe without a model goes to the Claude side when Claude
+// accounts are bound (membership, any status), else to the OpenAI side when
+// OpenAI accounts are, else to the (empty) Claude side.
+func TestXSciCompositeNoModelRoute_NativeFirst(t *testing.T) {
+	seat := Account{ID: 2, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true}
+	cases := []struct {
+		name     string
+		accounts []Account
+		want     string
+	}{
+		{"Claude and OpenAI accounts", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true}, seat}, PlatformAnthropic},
+		{"a Bedrock account", []Account{{ID: 1, Platform: PlatformAnthropic, Type: AccountTypeBedrock, Status: StatusActive, Schedulable: true}, seat}, PlatformAnthropic},
+		{"a Claude account in error still holds the probe", []Account{{ID: 1, Platform: PlatformAnthropic, Status: StatusError}, seat}, PlatformAnthropic},
+		{"Antigravity in mixed scheduling", []Account{{ID: 1, Platform: PlatformAntigravity, Status: StatusActive, Schedulable: true, Extra: map[string]any{"mixed_scheduling": true}}, seat}, PlatformAnthropic},
+		{"Antigravity alone is not Claude", []Account{{ID: 1, Platform: PlatformAntigravity, Status: StatusActive, Schedulable: true}, seat}, PlatformOpenAI},
+		{"only OpenAI accounts", []Account{seat}, PlatformOpenAI},
+		{"an OpenAI account switched off by hand still counts", []Account{{ID: 2, Platform: PlatformOpenAI, Status: StatusDisabled}}, PlatformOpenAI},
+		{"neither", nil, PlatformAnthropic},
+		{"only accounts of another platform", []Account{{ID: 3, Platform: PlatformGemini, Status: StatusActive, Schedulable: true}}, PlatformAnthropic},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := &GatewayService{accountRepo: &xsciMembershipRepo{accounts: tc.accounts}}
+			d := svc.XSciCompositeNoModelRoute(context.Background(), xsciCompositeGroup(true))
+			require.True(t, d.Matched)
+			require.Equal(t, tc.want, d.TargetPlatform)
+			require.Equal(t, int64(77), d.GroupID)
+			require.Empty(t, d.UpstreamModel)
+			require.Empty(t, d.PublicModel)
+			require.Empty(t, d.Source)
+		})
+	}
+}
+
+type xsciFailingMembershipRepo struct{ AccountRepository }
+
+func (xsciFailingMembershipRepo) ListAllWithFilters(context.Context, string, string, string, string, int64, string) ([]Account, error) {
+	return nil, errors.New("db down")
+}
+
+// A failed lookup counts as having the accounts: the Claude side, as native
+// first keeps the native route.
+func TestXSciCompositeNoModelRoute_FailedLookupKeepsClaudeSide(t *testing.T) {
+	svc := &GatewayService{accountRepo: xsciFailingMembershipRepo{}}
+	d := svc.XSciCompositeNoModelRoute(context.Background(), xsciCompositeGroup(true))
+	require.Equal(t, PlatformAnthropic, d.TargetPlatform)
+}
+
 func TestXSciResolveCompositeRoute(t *testing.T) {
 	repo := &xsciMembershipRepo{accounts: []Account{{ID: 1, Platform: PlatformOpenAI, Status: StatusActive, Schedulable: true}}}
 	resolver := NewCompositeRouteResolver(nil)
