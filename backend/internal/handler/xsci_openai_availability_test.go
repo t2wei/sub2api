@@ -224,6 +224,29 @@ func (r *xsciCompositeAvailRepo) GetByID(_ context.Context, id int64) (*service.
 	return nil, service.ErrAccountNotFound
 }
 
+// xsciPlatformScopedSchedulerCache scopes the snapshot to the bucket's
+// platform, as the real buckets are (loadAccountsFromDB: in mixed mode plus
+// Antigravity in mixed scheduling); groupScopedSchedulerCache scopes to the
+// group only, so a probe without a model would see the other side's accounts.
+type xsciPlatformScopedSchedulerCache struct {
+	*groupScopedSchedulerCache
+}
+
+func (c *xsciPlatformScopedSchedulerCache) GetSnapshot(ctx context.Context, bucket service.SchedulerBucket) ([]*service.Account, bool, error) {
+	members, hit, err := c.groupScopedSchedulerCache.GetSnapshot(ctx, bucket)
+	if err != nil || !hit {
+		return members, hit, err
+	}
+	var out []*service.Account
+	for _, a := range members {
+		if a.Platform == bucket.Platform ||
+			(bucket.Mode == service.SchedulerModeMixed && a.Platform == service.PlatformAntigravity && a.IsMixedSchedulingEnabled()) {
+			out = append(out, a)
+		}
+	}
+	return out, true, nil
+}
+
 func xsciCompositeClaude(id int64) *service.Account {
 	return &service.Account{
 		ID: id, Platform: service.PlatformAnthropic, Type: service.AccountTypeAPIKey,
@@ -260,7 +283,7 @@ func xsciCompositeAvailabilityWithRoutes(t *testing.T, routes []service.Composit
 		routeRepo = xsciCompositeRouteRepo{routes: routes}
 	}
 	resolver := service.NewCompositeRouteResolver(routeRepo)
-	schedulerCache := &groupScopedSchedulerCache{fakeSchedulerCache: &fakeSchedulerCache{accounts: accounts}}
+	schedulerCache := &xsciPlatformScopedSchedulerCache{&groupScopedSchedulerCache{fakeSchedulerCache: &fakeSchedulerCache{accounts: accounts}}}
 	gatewayService := service.NewGatewayService(
 		repo, &groupMapRepo{fakeGroupRepo: &fakeGroupRepo{}, groups: map[int64]*service.Group{group.ID: group}},
 		nil, nil, nil, nil, nil, nil, cfg,
@@ -322,10 +345,9 @@ func TestXSciCompositeAvailability_GPTModel(t *testing.T) {
 	require.Equal(t, map[string]any{"available": true}, body)
 }
 
-func TestXSciCompositeAvailability_UnknownModelAndNoModel(t *testing.T) {
+// A probe without a model: xsci_composite_no_model_availability_test.go
+// (P198 T10; a 400 until then).
+func TestXSciCompositeAvailability_UnknownModel(t *testing.T) {
 	_, body := xsciCompositeAvailability(t, "mystery-model", xsciCompositeClaude(9480))
 	require.Equal(t, map[string]any{"available": false, "code": "model_unsupported"}, body)
-
-	status, _ := xsciCompositeAvailability(t, "", xsciCompositeClaude(9480))
-	require.Equal(t, http.StatusBadRequest, status)
 }
