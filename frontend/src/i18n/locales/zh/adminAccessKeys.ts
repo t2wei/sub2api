@@ -115,7 +115,7 @@ export default {
       "category": "账户"
     },
     "groups_dlist_dread": {
-      "label": "读取所选分组基本信息（名称、平台、状态）",
+      "label": "读取所选分组基本信息（名称、平台、状态、订阅类型与额度上限）",
       "category": "分组"
     },
     "groups_dcapacity_dread": {
@@ -224,6 +224,10 @@ export default {
     },
     "users_didentity_dread": {
       "label": "按 OIDC 登录身份（issuer、subject）查找用户",
+      "category": "用户"
+    },
+    "users_didentity_dcreate": {
+      "label": "按 OIDC 登录身份预建普通用户",
       "category": "用户"
     },
     "groups_dread": {

@@ -35,7 +35,7 @@
 | `accounts.stats.read` | 单个/批量今日统计与历史统计，包含请求数、Token 和费用 |
 | `accounts.options.write` | 创建 OpenAI OAuth 账户时写入已列明的身份和连接选项 |
 | `accounts.rate.write` | 创建/修改账户计费倍率 |
-| `groups.list.read` | 所选分组的 ID、名称、平台与状态，不含费率或模型配置 |
+| `groups.list.read` | 所选分组的 ID、名称、平台、状态、订阅类型（`subscription_type`）与日 / 周 / 月额度上限（`daily_limit_usd` 等），不含费率或模型配置 |
 | `groups.capacity.read` | 所选启用分组的容量；统计整个分组，不按账户类型裁剪 |
 | `openai.quota.read` | OpenAI 额度、点数及重置次数查询和展示快照刷新 |
 | `openai.quota.reset` | 执行 OpenAI 上游额度重置，可能消耗可用次数 |
@@ -78,6 +78,25 @@
 `global_permissions` 与资源规则独立，不受所选分组或账户类型约束。例如 `users.read`、`dashboard.read`、`payment.read` 可读取全站相应数据。选择某个分组不会将这些权限限制为该分组；反过来，选择分组也不会隐式获得这些权限。
 
 权限目录按接口与 HTTP 方法精确登记。当前不提供 `payment.mark_paid` 或退款预览权限；不要把退款、取消订单、重新履约等其他权限当作这些动作的替代。
+
+### 按 OIDC 登录身份预建普通用户（`users.identity.create`）
+
+`users.identity.create` 是全站权限，只开放 `POST /api/v1/admin/users/by-identity`。同一路径的 `GET`（按登录身份查找用户）是另一项 `users.identity.read`，两者互不包含；`users.read` 和全权以外的任何权限都打不开 `POST /api/v1/admin/users`（那个接口的请求体可以把角色设成管理员、固定分配首登默认订阅、不绑登录身份）。
+
+请求体只认 `{issuer, subject, email, grant}`，其余字段不读：
+
+- 先按 `(oidc, issuer 原样, subject)` 找已绑定该身份的用户（与 OIDC 登录同一条查询，issuer 逐字匹配）。找到就原样返回，不论状态，`created: false`，不改任何东西；所以重复调用是安全的，不需要 `Idempotency-Key`。
+- 没有就建号：角色固定为普通用户、状态启用、随机密码（不返回给任何人）、邮箱为请求里的、注册来源 `oidc`；同一事务里绑定该登录身份，并把这个用户的 OIDC 首次绑定赠送记为已发——之后他本人经该身份登录是普通登录，开着 `oidc` 的首次绑定赠送也不会再加一次。该身份原来的用户已被删除时，身份移到新用户上（与 OIDC 登录的做法相同）。
+- `grant: "signup"`：与他本人第一次经 OIDC 登录建号同一个算法（余额、并发、首登默认订阅、平台额度上限）。`grant: "none"`：并发照首登，不给余额、不分配订阅。RPM 两种都用新用户默认值；平台额度是按用户的花费上限，不是可用额度，两种都按首登的默认值设上。订阅与平台额度在事务提交后写入，失败只记日志（与首登相同）。
+- 邮箱已在别的用户上 → `409 EMAIL_EXISTS`，那个用户不动、不建号、身份不绑定。调用方应先按邮箱找过；走到这里说明邮箱属于一个没绑这个身份的用户。
+- 回包只有 `{id, created}`；要看用户的其他字段需另有读取权限。审计动作名 `admin.users.identity.create`。
+
+```bash
+curl -X POST 'https://example.invalid/api/v1/admin/users/by-identity' \
+  -H 'x-api-key: <SCOPED_ADMIN_KEY>' \
+  -H 'Content-Type: application/json' \
+  --data '{"issuer":"https://<ISSUER>","subject":"<SUBJECT>","email":"<EMAIL>","grant":"none"}'
+```
 
 受限响应按用途收窄：
 

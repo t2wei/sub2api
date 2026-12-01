@@ -115,7 +115,7 @@ export default {
       "category": "Accounts"
     },
     "groups_dlist_dread": {
-      "label": "Read selected group details (name, platform, and status)",
+      "label": "Read selected group details (name, platform, status, subscription type and spending limits)",
       "category": "Groups"
     },
     "groups_dcapacity_dread": {
@@ -224,6 +224,10 @@ export default {
     },
     "users_didentity_dread": {
       "label": "Find users by OIDC login identity (issuer, subject)",
+      "category": "Users"
+    },
+    "users_didentity_dcreate": {
+      "label": "Create plain users by OIDC login identity",
       "category": "Users"
     },
     "groups_dread": {
