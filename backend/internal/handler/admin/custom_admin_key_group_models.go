@@ -168,9 +168,22 @@ func (h *GroupHandler) scopedAdminListGroupModels(c *gin.Context) {
 }
 
 // 基本分组读取不能隐式获得模型配置。
+//
+// OxSci: groups.list.read also answers the group's subscription type and its daily /
+// weekly / monthly USD limits — neither rates nor model configuration — so a holder can
+// tell whether a subscription can be assigned on the group and what it may spend
+// (Data Service's model access defaults and a person's limits, P196 T14). Model
+// access alone (groups.models.read) does not add them.
 func scopedAdminGroupReadDTO(g *service.Group, policy adminaccess.Policy) gin.H {
+	out := gin.H{"id": g.ID, "name": g.Name, "platform": g.Platform, "status": g.Status}
 	if policy.AllowsGroupConfig("groups.models.read", g.ID, g.Platform) {
-		return scopedAdminGroupModelsDTO(g)
+		out = scopedAdminGroupModelsDTO(g)
 	}
-	return gin.H{"id": g.ID, "name": g.Name, "platform": g.Platform, "status": g.Status}
+	if policy.AllowsGroupConfig("groups.list.read", g.ID, g.Platform) {
+		out["subscription_type"] = g.SubscriptionType
+		out["daily_limit_usd"] = g.DailyLimitUSD
+		out["weekly_limit_usd"] = g.WeeklyLimitUSD
+		out["monthly_limit_usd"] = g.MonthlyLimitUSD
+	}
+	return out
 }
