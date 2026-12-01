@@ -35,7 +35,7 @@
 | `accounts.stats.read` | 单个/批量今日统计与历史统计，包含请求数、Token 和费用 |
 | `accounts.options.write` | 创建 OpenAI OAuth 账户时写入已列明的身份和连接选项 |
 | `accounts.rate.write` | 创建/修改账户计费倍率 |
-| `groups.list.read` | 所选分组的 ID、名称、平台与状态，不含费率或模型配置 |
+| `groups.list.read` | 所选分组的 ID、名称、平台、状态、订阅类型（`subscription_type`）与日 / 周 / 月额度上限（`daily_limit_usd` 等），不含费率或模型配置 |
 | `groups.capacity.read` | 所选启用分组的容量；统计整个分组，不按账户类型裁剪 |
 | `openai.quota.read` | OpenAI 额度、点数及重置次数查询和展示快照刷新 |
 | `openai.quota.reset` | 执行 OpenAI 上游额度重置，可能消耗可用次数 |

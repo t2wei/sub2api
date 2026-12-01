@@ -115,7 +115,7 @@ export default {
       "category": "账户"
     },
     "groups_dlist_dread": {
-      "label": "读取所选分组基本信息（名称、平台、状态）",
+      "label": "读取所选分组基本信息（名称、平台、状态、订阅类型与额度上限）",
       "category": "分组"
     },
     "groups_dcapacity_dread": {

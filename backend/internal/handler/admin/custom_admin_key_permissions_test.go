@@ -155,7 +155,9 @@ func TestScopedAdminBasicGroupReadDoesNotReturnModels(t *testing.T) {
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/api/v1/admin/groups/1", nil))
 	require.Equal(t, 200, w.Code, w.Body.String())
-	require.JSONEq(t, `{"code":0,"message":"success","data":{"id":1,"name":"基本组","platform":"openai","status":"active"}}`, w.Body.String())
+	// OxSci: the subscription type and the window limits come with it (P196 T14); the
+	// models never do.
+	require.JSONEq(t, `{"code":0,"message":"success","data":{"id":1,"name":"基本组","platform":"openai","status":"active","subscription_type":"","daily_limit_usd":null,"weekly_limit_usd":null,"monthly_limit_usd":null}}`, w.Body.String())
 }
 
 func TestScopedAdminPermissionRefreshRejectsMissingGlobalGrant(t *testing.T) {
