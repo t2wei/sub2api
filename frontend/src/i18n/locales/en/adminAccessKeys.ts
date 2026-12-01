@@ -226,6 +226,10 @@ export default {
       "label": "Find users by OIDC login identity (issuer, subject)",
       "category": "Users"
     },
+    "users_didentity_dcreate": {
+      "label": "Create plain users by OIDC login identity",
+      "category": "Users"
+    },
     "groups_dread": {
       "label": "Read all group configurations",
       "category": "Groups"
