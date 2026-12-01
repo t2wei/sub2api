@@ -226,6 +226,10 @@ export default {
       "label": "按 OIDC 登录身份（issuer、subject）查找用户",
       "category": "用户"
     },
+    "users_didentity_dcreate": {
+      "label": "按 OIDC 登录身份预建普通用户",
+      "category": "用户"
+    },
     "groups_dread": {
       "label": "读取所有分组配置",
       "category": "分组"
