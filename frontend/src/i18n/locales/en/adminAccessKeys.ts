@@ -115,7 +115,7 @@ export default {
       "category": "Accounts"
     },
     "groups_dlist_dread": {
-      "label": "Read selected group details (name, platform, and status)",
+      "label": "Read selected group details (name, platform, status, subscription type and spending limits)",
       "category": "Groups"
     },
     "groups_dcapacity_dread": {
