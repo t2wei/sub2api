@@ -314,7 +314,8 @@ func XSciClassifyGatewayError(status int, errType, code, message string) XSciGat
 	switch {
 	case message == "Request body is empty":
 		e.Code = XSciCodeRequestBodyEmpty
-	case message == "Failed to parse request body":
+	case message == "Failed to parse request body",
+		strings.HasPrefix(message, "Request body declares field "): // upstream's duplicate-field rule (v0.2.24)
 		e.Code = XSciCodeRequestBodyInvalid
 	case message == "model is required":
 		e.Code = XSciCodeModelRequired

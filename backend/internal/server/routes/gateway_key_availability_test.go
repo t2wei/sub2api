@@ -23,7 +23,7 @@ func TestGatewayRoutesKeyAvailabilityPathIsRegistered(t *testing.T) {
 }
 
 func TestGatewayRoutesKeyAvailabilityRequiresAPIKey(t *testing.T) {
-	router, _, _ := newKeyBillingRouteTestRouter(config.RunModeStandard)
+	router, _, _ := newKeyBillingRouteTestRouter(config.RunModeStandard, nil)
 	w := httptest.NewRecorder()
 
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/v1/sub2api/availability?model=claude-opus-5", nil))
