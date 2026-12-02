@@ -1012,13 +1012,13 @@ func ceAssert(t *testing.T, row ceRow, want ceWant, rec *httptest.ResponseRecord
 
 	switch want.retryAfter {
 	case "":
-		require.Empty(t, rec.Header().Get("Retry-After"), "no Retry-After")
+		require.Empty(t, rec.Result().Header.Get("Retry-After"), "no Retry-After")
 	case "any":
-		v, err := strconv.Atoi(rec.Header().Get("Retry-After"))
+		v, err := strconv.Atoi(rec.Result().Header.Get("Retry-After"))
 		require.NoError(t, err, "Retry-After must be whole seconds")
 		require.Positive(t, v)
 	default:
-		require.Equal(t, want.retryAfter, rec.Header().Get("Retry-After"))
+		require.Equal(t, want.retryAfter, rec.Result().Header.Get("Retry-After"))
 	}
 	if row.RetryAfter == ceNo {
 		require.Empty(t, want.retryAfter, "row says no Retry-After")
