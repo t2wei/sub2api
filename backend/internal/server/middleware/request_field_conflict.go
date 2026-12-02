@@ -7,6 +7,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/requestmodel"
+	"github.com/Wei-Shaw/sub2api/internal/service"
 
 	"github.com/gin-gonic/gin"
 )
@@ -75,6 +76,10 @@ func RejectConflictingRequestFields() gin.HandlerFunc {
 // 相同；不复用它，是因为现有的 Anthropic / OpenAI 写入器把非 404/403 的状态写成
 // api_error / model_not_found。
 func writeGatewayInvalidRequest(c *gin.Context, status int, message string) {
+	if service.XSciAnthropicSurface(c) { // [OXSCI] P160 T9
+		service.XSciWriteGatewayError(c, service.XSciClassifyGatewayError(status, "invalid_request_error", "", message), false)
+		return
+	}
 	path := ""
 	if c.Request != nil && c.Request.URL != nil {
 		path = c.Request.URL.Path

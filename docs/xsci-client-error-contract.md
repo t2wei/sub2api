@@ -174,6 +174,7 @@ upstream's `error.message` unchanged; `(upstream type)` its `error.type`.
 | E-REQ-BODY-BUSY | b | 503 | envelope | `api_error` | `request_body_buffer_full` | `Request body buffering capacity is exhausted; retry later` | JSON | yes |
 | E-REQ-BODY-EMPTY | b | 400 | envelope | `invalid_request_error` | `request_body_empty` | `Request body is empty` | JSON | no |
 | E-REQ-BODY-INVALID | b | 400 | envelope | `invalid_request_error` | `request_body_invalid` | `Failed to parse request body` | JSON | no |
+| E-REQ-BODY-DUPLICATE-FIELD | b | 400 | envelope | `invalid_request_error` | `request_body_invalid` | `Request body declares field "{field}" more than once` | JSON | no |
 | E-REQ-MODEL-MISSING | b | 400 | envelope | `invalid_request_error` | `model_required` | `model is required` | JSON | no |
 | E-REQ-MODEL-RULE | b | 400 | envelope | `invalid_request_error` | `model_parameters_unsupported` | `{model rule}` | JSON | no |
 | E-LIMIT-USER-CONCURRENCY | b | 429 | envelope | `rate_limit_error` | `gateway_concurrency_limit` | `Concurrency limit exceeded for user, please retry later` | JSON; frame after ping | no |
@@ -243,6 +244,7 @@ for 2026-11-12 15:54Z – 11-19 15:54Z under the build before this contract
 | E-REQ-BODY-BUSY | sub2api's request-body memory budget is exhausted (many large bodies in flight). | yes | yes, seconds | Retry-After: `1`. | — |
 | E-REQ-BODY-EMPTY | Empty body. | no | no | | — |
 | E-REQ-BODY-INVALID | Body is not valid JSON for the Messages API. | no | no | | — |
+| E-REQ-BODY-DUPLICATE-FIELD | The body declares the same field twice in one object (`model`, `max_tokens`, `messages[1].role`, …), equal values included; checked before any upstream call. | no | no | Upstream sub2api v0.2.24 (GHSA-p3r4-jcm3-2hph): billing and policy read the first value while the forwarded body can carry the last. `{field}` is the field path (at most 64 characters, quoted). Inside user key spaces (JSON Schema `properties`, tool arguments) only exact duplicates count. Same code as `E-REQ-BODY-INVALID`. | new in this build |
 | E-REQ-MODEL-MISSING | No `model`. | no | no | | — |
 | E-REQ-MODEL-RULE | A `*-5-5` model with a thinking setup that model does not take; checked before sending (messages and count_tokens). | no | no | `{model rule}` names the rule, e.g. `claude-sonnet-5-5 requires adaptive thinking or thinking.type=between_tools; omit thinking or use one of those modes`. | — |
 | E-LIMIT-USER-CONCURRENCY | The user is at its concurrency limit and no slot freed within 30 s. | yes | yes | A stream request is pinged while it waits, so this usually arrives as a frame in a 200 stream (old build, 7d: 2147 of 2969 were stream requests). | 2969 |
