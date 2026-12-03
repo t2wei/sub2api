@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -152,17 +153,146 @@ func TestXSciMessagesReplaysGPTReasoningToOpenAIAccounts(t *testing.T) {
 	}
 }
 
-func TestXSciMessagesKeepsClaudeSignatureHandling(t *testing.T) {
+func TestXSciMessagesSkipsClaudeSignatureOnOpenAIAccounts(t *testing.T) {
 	t.Parallel()
-	// A signature that is not OpenAI ciphertext keeps the upstream handling:
-	// replayed as encrypted_content, without the summary added for GPT's own.
+	// [OXSCI] P206 T7: a signature that is not GPT reasoning cannot be read by
+	// an OpenAI account, and sent without a summary it is a malformed item
+	// (Bedrock: 400 "Invalid 'input'"). It is skipped.
 	upstream := &httpUpstreamRecorder{resp: openAICompatSSECompletedResponse("resp_1", "gpt-6.2-sol")}
 	_, _, err := xsciTestForwardAsAnthropic(t, xsciTestGatewayService(upstream), xsciTestAPIKeyAccount(), xsciTestToolLoopBody("EqQBCkgIBhABGAIiQClaude-signature"), "gpt-6.2-sol")
 	require.NoError(t, err)
-	reasoning := xsciTestReasoningItems(upstream.bodies[0])
-	require.Len(t, reasoning, 1)
-	require.Equal(t, "EqQBCkgIBhABGAIiQClaude-signature", reasoning[0].Get("encrypted_content").String())
-	require.False(t, reasoning[0].Get("summary").Exists())
+	require.Empty(t, xsciTestReasoningItems(upstream.bodies[0]))
+	require.Equal(t, "package a", gjson.GetBytes(upstream.bodies[0], "input.#(type==\"function_call_output\").output").String())
+}
+
+// [OXSCI] P206 T7: GPT on Amazon Bedrock (account #41 aws-openai). Bedrock
+// writes its own reasoning blobs (rsn_ + an AWS-signed token, not OpenAI's
+// gAAAA) and cannot read OpenAI's; OpenAI cannot read Bedrock's.
+
+const xsciTestBedrockSignature = "rsn_eyJhbGciOiJFUzI1NiIsInR5cCI6ImFyY2granciLCJpc3MiOiJhd3MifQ.xsci-test.sig"
+
+func xsciTestBedrockAccount() *Account {
+	return &Account{
+		ID:          941,
+		Name:        "aws-openai",
+		Platform:    PlatformOpenAI,
+		Type:        AccountTypeAPIKey,
+		Concurrency: 1,
+		Credentials: map[string]any{
+			"api_key":  "bedrock-test-key",
+			"base_url": "https://bedrock-runtime.ap-southeast-1.amazonaws.com/openai/v1",
+		},
+	}
+}
+
+// xsciTestMixedReasoningBody is a tool loop whose history holds reasoning from
+// both issuers: a turn served by a ChatGPT seat, then one served by Bedrock.
+func xsciTestMixedReasoningBody() []byte {
+	return []byte(`{"model":"claude-sonnet-4-5","max_tokens":64,"stream":false,` +
+		`"tools":[{"name":"Read","description":"read a file","input_schema":{"type":"object","properties":{"file_path":{"type":"string"}}}}],` +
+		`"messages":[` +
+		`{"role":"user","content":"read a.go and b.go"},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"a first","signature":"` + xsciTestOpenAISignature + `"},{"type":"tool_use","id":"call_1","name":"Read","input":{"file_path":"a.go"}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":"package a"}]},` +
+		`{"role":"assistant","content":[{"type":"thinking","thinking":"now b","signature":"` + xsciTestBedrockSignature + `"},{"type":"text","text":"Reading b."},{"type":"tool_use","id":"call_2","name":"Read","input":{"file_path":"b.go"}}]},` +
+		`{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_2","content":"package b"}]}` +
+		`]}`)
+}
+
+func TestXSciOpenAIReasoningReplayIssuer(t *testing.T) {
+	t.Parallel()
+	require.Equal(t, apicompat.OpenAIReasoningIssuerOpenAI, xsciOpenAIReasoningReplayIssuer(xsciTestAPIKeyAccount()))
+	require.Equal(t, apicompat.OpenAIReasoningIssuerOpenAI, xsciOpenAIReasoningReplayIssuer(xsciTestSeatAccount()))
+	require.Equal(t, apicompat.OpenAIReasoningIssuerBedrock, xsciOpenAIReasoningReplayIssuer(xsciTestBedrockAccount()))
+	mantle := xsciTestBedrockAccount()
+	mantle.Credentials["base_url"] = "https://bedrock-mantle.us-east-1.api.aws/v1"
+	require.Equal(t, apicompat.OpenAIReasoningIssuerBedrock, xsciOpenAIReasoningReplayIssuer(mantle))
+	relay := xsciTestBedrockAccount()
+	relay.Credentials["base_url"] = "https://openrouter.ai/api/v1"
+	require.Equal(t, apicompat.OpenAIReasoningIssuerOpenAI, xsciOpenAIReasoningReplayIssuer(relay))
+	require.Equal(t, apicompat.OpenAIReasoningIssuerNone, xsciOpenAIReasoningReplayIssuer(&Account{Platform: PlatformGrok, Type: AccountTypeAPIKey}))
+	require.Equal(t, apicompat.OpenAIReasoningIssuerNone, xsciOpenAIReasoningReplayIssuer(nil))
+}
+
+func TestXSciMessagesReplaysEachAccountItsIssuersReasoning(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		account *Account
+		want    string
+		before  string
+	}{
+		{"bedrock api key", xsciTestBedrockAccount(), xsciTestBedrockSignature, "call_2"},
+		{"openai api key", xsciTestAPIKeyAccount(), xsciTestOpenAISignature, "call_1"},
+		{"chatgpt seat", xsciTestSeatAccount(), xsciTestOpenAISignature, "call_1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			upstream := &httpUpstreamRecorder{resp: openAICompatSSECompletedResponse("resp_1", "gpt-6.2-sol")}
+			result, _, err := xsciTestForwardAsAnthropic(t, xsciTestGatewayService(upstream), tc.account, xsciTestMixedReasoningBody(), "gpt-6.2-sol")
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			require.Len(t, upstream.bodies, 1)
+
+			sent := upstream.bodies[0]
+			reasoning := xsciTestReasoningItems(sent)
+			require.Len(t, reasoning, 1, "only the reasoning this account's issuer wrote")
+			require.Equal(t, tc.want, reasoning[0].Get("encrypted_content").String())
+			require.True(t, reasoning[0].Get("summary").IsArray())
+			require.False(t, reasoning[0].Get("id").Exists())
+			require.Len(t, gjson.GetBytes(sent, `input.#(type=="function_call")#`).Array(), 2)
+			require.Len(t, gjson.GetBytes(sent, `input.#(type=="function_call_output")#`).Array(), 2)
+
+			// The kept reasoning still leads the turn it belongs to.
+			input := gjson.GetBytes(sent, "input").Array()
+			for i, item := range input {
+				if item.Get("type").String() != "reasoning" {
+					continue
+				}
+				for _, next := range input[i+1:] {
+					if next.Get("type").String() == "function_call" {
+						require.Equal(t, tc.before, next.Get("call_id").String())
+						break
+					}
+				}
+			}
+		})
+	}
+}
+
+func xsciTestBedrockInvalidEncryptedReasoningResponse() *http.Response {
+	return &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+		Body: io.NopCloser(strings.NewReader(`{"error":{"message":"invalid encrypted reasoning",` +
+			`"type":"invalid_request_error","param":null,"code":"validation_error"}}`)),
+	}
+}
+
+func TestXSciMessagesBedrockUndecryptableReasoningRetriesOnceWithoutIt(t *testing.T) {
+	t.Parallel()
+	upstream := &httpUpstreamRecorder{responses: []*http.Response{
+		xsciTestBedrockInvalidEncryptedReasoningResponse(),
+		openAICompatSSECompletedResponse("resp_retry", "gpt-6.2-sol"),
+	}}
+	result, rec, err := xsciTestForwardAsAnthropic(t, xsciTestGatewayService(upstream), xsciTestBedrockAccount(), xsciTestToolLoopBody(xsciTestBedrockSignature), "gpt-6.2-sol")
+	require.NoError(t, err, "not an account failure and no failover")
+	require.NotNil(t, result)
+	require.Equal(t, "resp_retry", result.ResponseID)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Len(t, upstream.requests, 2, "one retry, on the same account")
+	require.Len(t, xsciTestReasoningItems(upstream.bodies[0]), 1)
+	require.Empty(t, xsciTestReasoningItems(upstream.bodies[1]), "the retry carries no reasoning")
+}
+
+func TestXSciIsBedrockInvalidEncryptedReasoning(t *testing.T) {
+	t.Parallel()
+	body := []byte(`{"error":{"message":"invalid encrypted reasoning","type":"invalid_request_error","param":null,"code":"validation_error"}}`)
+	require.True(t, xsciIsBedrockInvalidEncryptedReasoning(http.StatusBadRequest, "", body))
+	require.True(t, xsciIsBedrockInvalidEncryptedReasoning(http.StatusBadRequest, "invalid encrypted reasoning", nil))
+	require.False(t, xsciIsBedrockInvalidEncryptedReasoning(http.StatusInternalServerError, "", body))
+	other := []byte(`{"error":{"message":"invalid request body: Invalid 'input': value did not match any expected variant","code":"validation_error"}}`)
+	require.False(t, xsciIsBedrockInvalidEncryptedReasoning(http.StatusBadRequest, "", other))
 }
 
 func TestXSciMessagesUndecryptableReasoningRetriesOnceWithoutIt(t *testing.T) {

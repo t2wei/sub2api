@@ -2,7 +2,11 @@ package service
 
 import (
 	"context"
+	"net/http"
+	"net/url"
+	"strings"
 
+	"github.com/Wei-Shaw/sub2api/internal/pkg/apicompat"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
@@ -21,6 +25,38 @@ func xsciReplaysOpenAIReasoning(account *Account) bool {
 	return account.UsesOpenAICodexProtocol() || account.Type == AccountTypeAPIKey
 }
 
+// xsciOpenAIReasoningReplayIssuer names whose GPT reasoning blobs the account
+// can read back, for the translation (apicompat.OpenAIReasoningIssuer): Amazon
+// Bedrock for an API key on a Bedrock endpoint, OpenAI for any other OpenAI
+// account, none when the account takes no reasoning back. [OXSCI] P206 T7
+func xsciOpenAIReasoningReplayIssuer(account *Account) apicompat.OpenAIReasoningIssuer {
+	if !xsciReplaysOpenAIReasoning(account) {
+		return apicompat.OpenAIReasoningIssuerNone
+	}
+	if account.Type == AccountTypeAPIKey && xsciIsBedrockOpenAIBaseURL(account.GetOpenAIBaseURL()) {
+		return apicompat.OpenAIReasoningIssuerBedrock
+	}
+	return apicompat.OpenAIReasoningIssuerOpenAI
+}
+
+// xsciIsBedrockOpenAIBaseURL reports a base URL on Amazon Bedrock's
+// OpenAI-compatible endpoints: bedrock-runtime.<region>.amazonaws.com/openai/v1
+// or bedrock-mantle.<region>.api.aws/v1 (FIPS variants included).
+func xsciIsBedrockOpenAIBaseURL(baseURL string) bool {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(parsed.Hostname())
+	switch {
+	case strings.HasPrefix(host, "bedrock-runtime") && (strings.HasSuffix(host, ".amazonaws.com") || strings.HasSuffix(host, ".amazonaws.com.cn")):
+		return true
+	case strings.HasPrefix(host, "bedrock-mantle") && strings.HasSuffix(host, ".api.aws"):
+		return true
+	}
+	return false
+}
+
 type xsciReasoningStripRetriedKey struct{}
 
 func xsciMarkReasoningStripRetried(ctx context.Context) context.Context {
@@ -37,7 +73,24 @@ func xsciReasoningStripRetried(ctx context.Context) bool {
 // no longer valid.
 func xsciOpenAIReasoningUndecryptable(statusCode int, upstreamMsg string, respBody []byte) bool {
 	return isOpenAIInvalidEncryptedContentError(statusCode, upstreamMsg, respBody) ||
-		isGrokInvalidEncryptedContentResponse(statusCode, respBody)
+		isGrokInvalidEncryptedContentResponse(statusCode, respBody) ||
+		xsciIsBedrockInvalidEncryptedReasoning(statusCode, upstreamMsg, respBody)
+}
+
+// xsciIsBedrockInvalidEncryptedReasoning reports Bedrock's answer to a
+// reasoning blob it cannot read (another issuer's, or altered): 400,
+// {"error":{"message":"invalid encrypted reasoning","code":"validation_error"}}.
+// [OXSCI] P206 T7
+func xsciIsBedrockInvalidEncryptedReasoning(statusCode int, upstreamMsg string, respBody []byte) bool {
+	if statusCode != http.StatusBadRequest {
+		return false
+	}
+	for _, msg := range []string{extractUpstreamErrorMessage(respBody), upstreamMsg} {
+		if strings.EqualFold(strings.TrimSpace(msg), "invalid encrypted reasoning") {
+			return true
+		}
+	}
+	return false
 }
 
 // xsciRetryOpenAIMessagesWithoutReasoning handles an upstream HTTP error on an
