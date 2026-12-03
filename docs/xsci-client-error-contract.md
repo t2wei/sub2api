@@ -490,12 +490,19 @@ whole conversation, on API keys as on ChatGPT seats: the translation sends
 history to its last 12 messages. A conversation over the model's context
 window is the upstream's 400 (`E-OAI-STREAM-UPSTREAM-ERROR`, `E-OAI-UP-4XX`),
 never a silent cut. GPT's reasoning reaches the client as `thinking.signature`
-(OpenAI ciphertext, `gAAAA…`); sent back on the next request, it goes to the
-OpenAI account again as encrypted reasoning, as Codex sends it. An account
-that cannot decrypt it (`invalid_encrypted_content`: another seat or account
-produced it) gets the request once more without the reasoning, on the same
-account, and the client sees only that answer: no account health failure, no
-failover. Other targets (Grok) still drop `gAAAA…` signatures.
+(OpenAI ciphertext `gAAAA…` from the OpenAI API and ChatGPT seats; Amazon
+Bedrock's own token `rsn_…` from an API key on a Bedrock endpoint, P206 T7);
+sent back on the next request, it goes to the OpenAI account again as
+encrypted reasoning with `summary: []`, as Codex sends it, but only to an
+account of the issuer that wrote it. An OpenAI account gets no other thinking
+signature (the other issuer's, Claude's, xAI's): it cannot read them, and a
+reasoning item without a summary is a malformed request (Bedrock: 400
+`Invalid 'input': value did not match any expected variant`). An account that
+still cannot decrypt the reasoning (`invalid_encrypted_content`; Bedrock: 400
+`invalid encrypted reasoning`: another seat or account produced it) gets the
+request once more without the reasoning, on the same account, and the client
+sees only that answer: no account health failure, no failover. Other targets
+(Grok) still drop GPT's signatures, `gAAAA…` and `rsn_…`.
 
 **§2 rows that apply unchanged.** The API-key middleware, the group gates, the
 body checks and the slot / billing logic are the same code or reach the same
@@ -538,7 +545,7 @@ same code, another text), `E-REQ-MODEL-RULE` (`E-OAI-REQ-MODEL-RULE`), `E-UP-*`,
 | E-OAI-MODEL-RETIRED | A ChatGPT-seat group and a model that maps to GPT-5.5: upstream sub2api v0.2.26 treats GPT-5.5 as retired from ChatGPT sign-in. | no | no | Same code as `E-POOL-MODEL-UNSUPPORTED`, upstream's own text. An API-key account still serves GPT-5.5. | Another model (404: `model_unusable`). |
 | E-OAI-REQ-MODEL-RULE | The translation rejects the request before sending because the model does not take its parameters: GPT-6.2 Sol / Astra, GPT-6.1 Sol / Terra with reasoning effort `none` or `minimal` (e.g. `thinking.type: disabled`), when the request names that GPT model. A request that names a Claude model, which the group's Messages dispatch mapping sends to such a model, is not rejected: its effort is raised to the lowest level the model takes (`low`; P198 T9). Claude Code sends `thinking.type: disabled` on its side queries, which therefore reach GPT-6.2 at `low`; GPT-6 Luna takes `none` and gets it. | no | no | `{model rule}` like `gpt-6.2-sol does not support reasoning effort "minimal"; use low, medium, high, xhigh or max`. | The code is `model_parameters_unsupported`; the Claude CLI hands over only the message, which oma-core's message table does not know, so oma-core classifies it by status (400: the task fails). |
 | E-OAI-POOL-EXHAUSTED | No account of the group can take the model now: rate-limited, overloaded, temporarily unschedulable, a per-model limit, a ChatGPT seat paused on its 5 h / 7 d usage window, or none schedulable. | yes, later | yes | Same code as `E-POOL-EXHAUSTED`; the text is the OpenAI handler's own. Retry-After = the first account back (§10.4). | As `E-POOL-EXHAUSTED`: oma-core matches no message here and reads the 503 as capacity on the model's accounts — the same route. |
-| E-OAI-UP-4XX | The OpenAI account answered a 4xx for the request (invalid parameter, unknown model on that upstream, …) and it is not failed over. | no | no | Also a non-failover 401 / 402 / 403 would be `E-OAI-UP-ACCOUNT`. `invalid_encrypted_content` is retried once without the replayed reasoning first (§10.1, P198 T9). | As `E-UP-400` / `E-UP-4XX`. |
+| E-OAI-UP-4XX | The OpenAI account answered a 4xx for the request (invalid parameter, unknown model on that upstream, …) and it is not failed over. | no | no | Also a non-failover 401 / 402 / 403 would be `E-OAI-UP-ACCOUNT`. `invalid_encrypted_content` (Bedrock: `invalid encrypted reasoning`) is retried once without the replayed reasoning first (§10.1, P198 T9, P206 T7). | As `E-UP-400` / `E-UP-4XX`. |
 | E-OAI-UP-ACCOUNT | Failover ran out on answers about the accounts (401, a credential 403, 402, a deactivated workspace), or such an answer was not failed over. | no | an admin has to act | Never 401 / 403 to the client. `error.upstream` without message. | As `E-UP-ACCOUNT`. |
 | E-OAI-UP-429 | Every tried account answered 429, or a rate-limit event before output (a seat's 5 h / 7 d window included). | yes, later | yes | Accounts are cooled to their window reset. Retry-After = the first account back (§10.4). | As `E-UP-429`. |
 | E-OAI-UP-529 | Every tried account shed load (`server_is_overloaded` / `slow_down`, retried on the same account first). | yes, later | yes | Was `503` until P198 T4. | As `E-UP-529`. |

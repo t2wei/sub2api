@@ -156,7 +156,7 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	responsesReq, err := apicompat.AnthropicToResponsesWithOptions(&anthropicReq, apicompat.AnthropicToResponsesOptions{
 		MinOutputTokens:                configuredMinOutputTokens(s.cfg),
 		DeferReasoningEffortValidation: true,
-		ReplayOpenAIReasoning:          xsciReplaysOpenAIReasoning(account), // [OXSCI] P198 T9 (A1)
+		ReplayOpenAIReasoning:          xsciOpenAIReasoningReplayIssuer(account), // [OXSCI] P198 T9 (A1), P206 T7
 	})
 	if err != nil {
 		return nil, fmt.Errorf("convert anthropic to responses: %w", err)

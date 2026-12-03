@@ -30,7 +30,7 @@ func xsciReasoningReplayRequest(model string, signatures ...string) *AnthropicRe
 	}
 }
 
-func xsciConvertItems(t *testing.T, req *AnthropicRequest, replay bool) []map[string]any {
+func xsciConvertItems(t *testing.T, req *AnthropicRequest, replay OpenAIReasoningIssuer) []map[string]any {
 	t.Helper()
 	resp, err := AnthropicToResponsesWithOptions(req, AnthropicToResponsesOptions{
 		MinOutputTokens:       DefaultMinMaxOutputTokens,
@@ -44,7 +44,7 @@ func xsciConvertItems(t *testing.T, req *AnthropicRequest, replay bool) []map[st
 }
 
 func TestXSciReplayOpenAIReasoningSendsGPTSignatureBack(t *testing.T) {
-	items := xsciConvertItems(t, xsciReasoningReplayRequest("gpt-6.2-sol", " gAAAAB-gpt-reasoning\n"), true)
+	items := xsciConvertItems(t, xsciReasoningReplayRequest("gpt-6.2-sol", " gAAAAB-gpt-reasoning\n"), OpenAIReasoningIssuerOpenAI)
 	// user, reasoning, assistant text, function_call, function_call_output
 	require.Len(t, items, 5)
 	require.Equal(t, "reasoning", items[1]["type"])
@@ -57,42 +57,70 @@ func TestXSciReplayOpenAIReasoningSendsGPTSignatureBack(t *testing.T) {
 
 func TestXSciReplayOpenAIReasoningOffStillSkipsGPTSignature(t *testing.T) {
 	// Grok and every other target: the upstream rule stays.
-	items := xsciConvertItems(t, xsciReasoningReplayRequest("grok-4.5", "gAAAAB-gpt-reasoning"), false)
+	items := xsciConvertItems(t, xsciReasoningReplayRequest("grok-4.5", "gAAAAB-gpt-reasoning", xsciBedrockTestSignature), OpenAIReasoningIssuerNone)
 	require.Len(t, items, 4)
 	for _, item := range items {
 		require.NotEqual(t, "reasoning", item["type"])
 	}
 }
 
-func TestXSciReplayOpenAIReasoningKeepsOtherSignatures(t *testing.T) {
-	// A signature that is not OpenAI ciphertext is handled as before in both
-	// modes: replayed as encrypted_content, no summary added.
-	for _, replay := range []bool{false, true} {
-		items := xsciConvertItems(t, xsciReasoningReplayRequest("gpt-6.2-sol", "EqQBCkgIClaude-signature", "", "gAAAAB-gpt-reasoning"), replay)
-		var reasoning []map[string]any
-		for _, item := range items {
-			if item["type"] == "reasoning" {
-				reasoning = append(reasoning, item)
-			}
+func TestXSciReplayOpenAIReasoningNoTargetKeepsOtherSignatures(t *testing.T) {
+	// Not an OpenAI account (Grok...): a signature that is not GPT reasoning
+	// keeps the upstream handling, replayed as encrypted_content without a
+	// summary; GPT's blobs from either issuer are skipped.
+	items := xsciConvertItems(t, xsciReasoningReplayRequest("grok-4.5", "EqQBCkgIClaude-signature", "", "gAAAAB-gpt-reasoning", xsciBedrockTestSignature), OpenAIReasoningIssuerNone)
+	reasoning := xsciReasoningItems(items)
+	require.Len(t, reasoning, 1)
+	require.Equal(t, "EqQBCkgIClaude-signature", reasoning[0]["encrypted_content"])
+	require.NotContains(t, reasoning[0], "summary")
+}
+
+// [OXSCI] P206 T7: an OpenAI account gets back only the reasoning its issuer
+// wrote, always with a summary. Bedrock answers a reasoning item without one
+// with 400 "Invalid 'input': value did not match any expected variant", and
+// neither OpenAI nor Bedrock can read the other's blobs or a Claude signature.
+
+const xsciBedrockTestSignature = "rsn_eyJhbGciOiJFUzI1NiJ9.bedrock-gpt-reasoning.sig"
+
+func xsciReasoningItems(items []map[string]any) []map[string]any {
+	var reasoning []map[string]any
+	for _, item := range items {
+		if item["type"] == "reasoning" {
+			reasoning = append(reasoning, item)
 		}
-		if replay {
-			require.Len(t, reasoning, 2)
-			require.Equal(t, "EqQBCkgIClaude-signature", reasoning[0]["encrypted_content"])
-			require.NotContains(t, reasoning[0], "summary")
-			require.Equal(t, "gAAAAB-gpt-reasoning", reasoning[1]["encrypted_content"])
-			require.Equal(t, []any{}, reasoning[1]["summary"])
-		} else {
+	}
+	return reasoning
+}
+
+func TestXSciReplayOpenAIReasoningOnlyTheTargetIssuers(t *testing.T) {
+	signatures := []string{"EqQBCkgIClaude-signature", "", "gAAAAB-gpt-reasoning", xsciBedrockTestSignature, "ccswitch-openai-reasoning-v1:{}"}
+	for _, tc := range []struct {
+		target OpenAIReasoningIssuer
+		want   string
+	}{
+		{OpenAIReasoningIssuerOpenAI, "gAAAAB-gpt-reasoning"},
+		{OpenAIReasoningIssuerBedrock, xsciBedrockTestSignature},
+	} {
+		t.Run(string(tc.target), func(t *testing.T) {
+			items := xsciConvertItems(t, xsciReasoningReplayRequest("gpt-6.2-sol", signatures...), tc.target)
+			reasoning := xsciReasoningItems(items)
 			require.Len(t, reasoning, 1)
-			require.Equal(t, "EqQBCkgIClaude-signature", reasoning[0]["encrypted_content"])
-			require.NotContains(t, reasoning[0], "summary")
-		}
+			require.Equal(t, tc.want, reasoning[0]["encrypted_content"])
+			require.Equal(t, []any{}, reasoning[0]["summary"])
+			require.NotContains(t, reasoning[0], "id")
+			for _, item := range items {
+				if item["type"] == "reasoning" {
+					require.Contains(t, item, "summary", "an OpenAI account never gets a reasoning item without a summary")
+				}
+			}
+		})
 	}
 }
 
 func TestXSciReplayOpenAIReasoningSummarySurvivesInputRoundTrip(t *testing.T) {
 	// Service code re-decodes the input into ResponsesInputItem (todo guard,
 	// token estimate); the summary OpenAI requires must survive that.
-	resp, err := AnthropicToResponsesWithOptions(xsciReasoningReplayRequest("gpt-6.2-sol", "gAAAAB-gpt-reasoning"), AnthropicToResponsesOptions{ReplayOpenAIReasoning: true})
+	resp, err := AnthropicToResponsesWithOptions(xsciReasoningReplayRequest("gpt-6.2-sol", "gAAAAB-gpt-reasoning"), AnthropicToResponsesOptions{ReplayOpenAIReasoning: OpenAIReasoningIssuerOpenAI})
 	require.NoError(t, err)
 	var items []ResponsesInputItem
 	require.NoError(t, json.Unmarshal(resp.Input, &items))
@@ -107,6 +135,10 @@ func TestXSciReplayOpenAIReasoningSummarySurvivesInputRoundTrip(t *testing.T) {
 func TestXSciIsOpenAIEncryptedReasoning(t *testing.T) {
 	require.True(t, IsOpenAIEncryptedReasoning("gAAAAB123"))
 	require.True(t, IsOpenAIEncryptedReasoning("  gAAAAB123"))
+	require.True(t, IsOpenAIEncryptedReasoning(xsciBedrockTestSignature))
 	require.False(t, IsOpenAIEncryptedReasoning("EqQBCkgI"))
 	require.False(t, IsOpenAIEncryptedReasoning(""))
+	require.Equal(t, OpenAIReasoningIssuerOpenAI, OpenAIReasoningIssuerOf(" gAAAAB123"))
+	require.Equal(t, OpenAIReasoningIssuerBedrock, OpenAIReasoningIssuerOf(xsciBedrockTestSignature))
+	require.Equal(t, OpenAIReasoningIssuerNone, OpenAIReasoningIssuerOf("EqQBCkgI"))
 }
