@@ -380,8 +380,10 @@ func (s *OpenAIGatewayService) ForwardCountTokensAsAnthropic(
 
 	inputTokens := gjson.GetBytes(respBody, "input_tokens")
 	if !inputTokens.Exists() {
-		writeAnthropicCountTokensError(c, http.StatusBadGateway, "upstream_error", "Upstream response missing input_tokens")
-		return fmt.Errorf("input_tokens response missing input_tokens field")
+		// [OXSCI] P206 T7: an upstream without the endpoint can still answer
+		// 2xx (Bedrock: UnknownOperationException in a 200). Count locally.
+		xsciWriteCountTokensLocalEstimate(c, account, prepared, resp.StatusCode)
+		return nil
 	}
 
 	c.JSON(http.StatusOK, gin.H{
