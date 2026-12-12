@@ -180,3 +180,12 @@ func bindOpenAIReasoningEffortPolicyForMessagesRequest(c *gin.Context, apiKey *s
 	}
 	c.Request = c.Request.WithContext(service.WithOpenAIReasoningEffortPolicyForMessages(c.Request.Context(), body, maxEffort, mappings, overLimit))
 }
+
+// openAIWSReasoningEffortPolicyForAccount resolves the group reasoning-effort
+// policy for a Responses WebSocket session. [OXSCI] Upstream (9484b4a44) also
+// lets an OpenAI account picked from a composite account pool inherit the group
+// policy; this fork has no composite account pools (they arrived upstream with
+// #7114, after our base), so only the single-target branch applies.
+func openAIWSReasoningEffortPolicyForAccount(c *gin.Context, apiKey *service.APIKey, _ *service.Account) (string, []service.ReasoningEffortMapping, string, bool) {
+	return openAIReasoningEffortPolicyForRequest(c, apiKey)
+}
