@@ -434,7 +434,7 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 	instructionsEmpty := !instructions.Exists() || instructions.Type != gjson.String || strings.TrimSpace(instructions.String()) == ""
 	// Remember the decision across patch flushes and the subsequent OAuth transform.
 	synthesize := instructionsEmpty && account.UsesOpenAICodexProtocol() && !compatMessagesBridge && !nativeCNResponses
-	cacheableDefault := synthesize && !isCompactRequest && (openai.GPT62ModelID(upstreamModel) != "" || openai.GPT63ModelID(upstreamModel) != "")
+	cacheableDefault := synthesize && !isCompactRequest && usesCacheableCodexDeveloperPrefix(upstreamModel)
 	if synthesize && !cacheableDefault {
 		markPatchSet("instructions", defaultCodexSynthInstructions(upstreamModel))
 	}
@@ -461,8 +461,9 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		if decodeErr != nil {
 			return nil, decodeErr
 		}
-		applyCacheableCodexDefault(decoded, upstreamModel)
-		markDecodedModified()
+		if applyCacheableCodexDefault(decoded, upstreamModel) {
+			markDecodedModified()
+		}
 	}
 	if strings.TrimSpace(gjson.GetBytes(body, "text.format.type").String()) == "json_schema" ||
 		strings.TrimSpace(gjson.GetBytes(body, "response_format.type").String()) == "json_schema" {
