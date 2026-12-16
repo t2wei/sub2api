@@ -717,6 +717,14 @@ func compositeTargetPlatformMiddleware(resolver *service.CompositeRouteResolver)
 				// 文本端点的模型既无显式路由、也无账号映射/候选池可归入具体平台：
 				// 继续放行只会落到通用网关并按通用协议报错。对 composite 在入口明确
 				// 以请求错误拒绝（带模型名与原因），信封按入站 endpoint 协议选择。
+				// [OXSCI] On /v1/messages the answer stays the client error contract's
+				// (docs/xsci-client-error-contract.md §11): a gateway answer with
+				// error.code, worded as before v0.2.29.
+				if service.XSciAnthropicSurface(c) {
+					service.MarkOpsClientBusinessLimited(c, service.OpsClientBusinessLimitedReasonLocalModelConfiguration)
+					handler.XSciAbortWithGatewayError(c, http.StatusBadRequest, "invalid_request_error", "Model is not supported by composite groups")
+					return
+				}
 				writeCompositeRouteAdmissionError(c, http.StatusBadRequest, fmt.Sprintf("Model %q cannot be resolved to any platform in this composite group (%s)", model, decision.Reason))
 				return
 			}

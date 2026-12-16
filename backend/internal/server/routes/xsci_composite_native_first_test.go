@@ -102,3 +102,36 @@ func TestXSciCompositeRouteRejectionsFollowTheContract(t *testing.T) {
 	require.Equal(t, "gateway_error", gjson.Get(body, "error.code").String(), body)
 	require.Contains(t, gjson.Get(body, "error.message").String(), "explicit composite route")
 }
+
+// A model that resolves to no platform is answered on /v1/messages as the
+// contract says (§11), also since v0.2.29 rejects it in the composite step.
+func TestXSciCompositeUnresolvedModelFollowsTheContract(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	resolver := service.NewCompositeRouteResolver(nil)
+	router := gin.New()
+	router.Use(handler.XSciClientErrorContract())
+	router.Use(gin.HandlerFunc(servermiddleware.APIKeyAuthMiddleware(func(c *gin.Context) {
+		groupID := int64(8)
+		c.Set(string(servermiddleware.ContextKeyAPIKey), &service.APIKey{
+			GroupID: &groupID,
+			Group:   &service.Group{ID: groupID, Platform: service.PlatformComposite},
+		})
+		c.Next()
+	})))
+	router.Use(compositeTargetPlatformMiddleware(resolver))
+	reached := false
+	router.POST("/v1/messages", func(c *gin.Context) { reached = true; c.Status(http.StatusNoContent) })
+
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(`{"model":"mystery-model-1"}`))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+
+	require.False(t, reached)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	body := w.Body.String()
+	require.Equal(t, "error", gjson.Get(body, "type").String(), body)
+	require.Equal(t, "invalid_request_error", gjson.Get(body, "error.type").String(), body)
+	require.Equal(t, "gateway_error", gjson.Get(body, "error.code").String(), body)
+	require.Equal(t, "Model is not supported by composite groups", gjson.Get(body, "error.message").String(), body)
+}

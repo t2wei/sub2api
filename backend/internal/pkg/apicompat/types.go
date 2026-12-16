@@ -491,6 +491,10 @@ type ResponsesAnnotation struct {
 	Snippet     string `json:"snippet,omitempty"`
 	PageContent string `json:"page_content,omitempty"`
 	PageAge     string `json:"page_age,omitempty"`
+
+	// spanMalformed: start_index or end_index had an unexpected shape. The
+	// index then reads 0 and the span counts as missing. [OXSCI]
+	spanMalformed bool
 }
 
 // UnmarshalJSON [OXSCI] reads an annotation leniently: a field of an
@@ -513,8 +517,8 @@ func (a *ResponsesAnnotation) UnmarshalJSON(data []byte) error {
 		"start_index": &a.StartIndex, "end_index": &a.EndIndex,
 		"text": &a.Text, "snippet": &a.Snippet, "page_content": &a.PageContent, "page_age": &a.PageAge,
 	} {
-		if raw, ok := fields[name]; ok {
-			_ = json.Unmarshal(raw, dst)
+		if raw, ok := fields[name]; ok && json.Unmarshal(raw, dst) != nil && (name == "start_index" || name == "end_index") {
+			a.spanMalformed = true
 		}
 	}
 	return nil

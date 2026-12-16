@@ -214,3 +214,19 @@ func TestResponsesEventToAnthropicEvents_CitationWithoutOpenTextBlockIsDropped(t
 		require.False(t, event.Delta != nil && event.Delta.Type == "citations_delta", "citation outside a text block: %+v", event)
 	}
 }
+
+// An annotation of an unexpected shape costs only itself, never the stream
+// event that carries it (v0.2.29 made the event's annotation typed).
+func TestResponsesStreamEvent_MalformedAnnotationKeepsTheEvent(t *testing.T) {
+	var evt ResponsesStreamEvent
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"response.output_text.annotation.added","annotation_index":0,
+		"annotation":{"type":"url_citation","url":"`+wsChangelogURL+`","title":["x"],"start_index":"0","end_index":4}}`), &evt))
+	require.NotNil(t, evt.Annotation)
+	assert.Equal(t, wsChangelogURL, evt.Annotation.URL)
+	assert.Empty(t, evt.Annotation.Title)
+	assert.Empty(t, textByCharSpan("short", *evt.Annotation))
+
+	evt = ResponsesStreamEvent{}
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"response.output_text.annotation.added","annotation":"oops"}`), &evt))
+	assert.Equal(t, "response.output_text.annotation.added", evt.Type)
+}

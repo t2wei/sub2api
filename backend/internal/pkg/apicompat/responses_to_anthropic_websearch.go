@@ -129,14 +129,16 @@ func webSearchCitationFromAnnotation(text string, annotation ResponsesAnnotation
 		Type:      "web_search_result_location",
 		URL:       pageURL,
 		Title:     title,
-		CitedText: textByCharSpan(text, annotation.StartIndex, annotation.EndIndex),
+		CitedText: textByCharSpan(text, annotation),
 	}, true
 }
 
-// textByCharSpan returns text[start:end] counted in characters, or "" when the
-// span is missing or does not fit the text.
-func textByCharSpan(text string, start, end int) string {
-	if start < 0 || start >= end {
+// textByCharSpan returns the span the annotation marks in text, counted in
+// characters, or "" when the span is missing, malformed or does not fit the
+// text.
+func textByCharSpan(text string, annotation ResponsesAnnotation) string {
+	start, end := annotation.StartIndex, annotation.EndIndex
+	if annotation.spanMalformed || start < 0 || start >= end {
 		return ""
 	}
 	startByte, endByte := -1, -1

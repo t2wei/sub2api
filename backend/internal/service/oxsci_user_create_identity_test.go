@@ -86,7 +86,7 @@ CREATE TABLE IF NOT EXISTS user_provider_default_grants (
 	repo := repository.NewUserRepository(client, db)
 	assigner := &authIdentityDefaultSubAssignerStub{}
 	quotas := &identityCreateQuotaRepo{inserted: map[int64][]service.UserPlatformQuotaRecord{}}
-	admin := service.NewAdminService(cfg, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, client, settings, assigner, nil, nil, nil, nil, nil, nil, nil, quotas)
+	admin := service.NewAdminService(cfg, repo, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, client, settings, assigner, nil, nil, nil, nil, nil, nil, nil, nil, quotas)
 	creator, ok := admin.(service.AdminUserIdentityCreator)
 	require.True(t, ok)
 	auth := service.NewAuthService(client, repo, nil, nil, cfg, settings, nil, nil, nil, nil, assigner, nil, quotas)
